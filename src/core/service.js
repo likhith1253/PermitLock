@@ -7,6 +7,13 @@ import { demoBaseline, DEMO_EVENTS } from './demo.js';
 
 const H = 3600_000;
 const TERMINAL = ['closed', 'expired', 'cancelled', 'done'];
+/** What the issue's "PermitLock state" field shows. */
+export function stateOf(rec) {
+  if (rec.locks === 'applied' && rec.status !== 'suspended') return 'LOCKS APPLIED';
+  return { requested: 'REQUESTED', approved: 'READY', active: 'ACTIVE', suspended: 'SUSPENDED', closed: 'SIGNED OFF', expired: 'EXPIRED',
+    cancelled: 'CANCELLED', scheduled: 'SCHEDULED', done: 'DONE' }[rec.status] || rec.status.toUpperCase();
+}
+
 export const DEFAULT_SETTINGS = { timezone: 'Europe/London', escalationMinutes: 15, shiftLead: null, shiftTimes: ['07:00', '19:00'] };
 const iso = (t) => new Date(t).toISOString();
 
@@ -90,7 +97,17 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     } else {
       await store.set(`act:${rec.key}`, next);
     }
+    if (!current || stateOf(current) !== stateOf(rec)) await mirror(rec);
     return true;
+  }
+
+  // Jira mirrors are best-effort: a failed field write must never block a safety state change.
+  async function mirror(rec) {
+    try {
+      await jira.syncState?.(rec.key, stateOf(rec));
+    } catch (e) {
+      console.warn(`state sync ${rec.key}: ${e.message}`);
+    }
   }
 
   async function userName(accountId) {
@@ -146,7 +163,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       const body = [head, rec?.suspension?.reason || event.message, ...lines, tail].join('\n');
       await attempt('comment', () => jira.comment(event.key, body));
       await attempt('label', () => jira.addLabel(event.key, 'permit-suspended'));
-      await attempt('flag', () => jira.setFlag?.(event.key, true));
+      await attempt('hold', () => jira.holdWork?.(event.key));
       await attempt('notify', () => jira.notify(event.key, `STOP WORK: permit ${event.key} suspended`, body));
       for (const other of event.causedBy || []) {
         await attempt(`comment ${other}`, () => jira.comment(other, `⚠ PermitLock: this work conflicts with permit ${event.key} (${event.summary}), which has been suspended. Coordinate with the permit holder before starting.`));
@@ -242,7 +259,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return redact({ registered: !!rec, activity: rec ? describe(rec, acts, s, clock(), rules) : null, site: s, hazards: HAZARDS, now: clock() }, user);
   }
 
-  async function register(key, input, user, { demo = false, auto = false } = {}) {
+  async function register(key, input, user, { demo = false, fromJira = false } = {}) {
     await authorize(key, user, 'edit');
     const s = await site();
     const errors = validateActivity(input, s);
@@ -262,7 +279,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
         key, summary: summary || key, ...fields,
         status: input.kind === 'permit' ? 'requested' : 'scheduled',
         requestedBy: user.id, requestedByName: user.name || (await userName(user.id)),
-        acknowledged: [], notified: [], suspension: null, createdAt: now, demo, auto,
+        acknowledged: [], notified: [], suspension: null, createdAt: now, demo,
         audit: [{ at: now, by: user.name || user.id, action: input.kind === 'permit' ? 'REQUESTED' : 'SCHEDULED', note: '' }],
       };
     } else {
@@ -281,6 +298,15 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       }
     }
     await store.set(`act:${key}`, { ...rec, rev: (existing?.rev || 0) + 1 });
+    // Jira fields are the record of where and when; keep them in step when the change came from here.
+    if (!fromJira) {
+      try {
+        await jira.writeWork?.(key, rec);
+      } catch (e) {
+        console.warn(`field write ${key}: ${e.message}`);
+      }
+    }
+    if (!existing || stateOf(existing) !== stateOf(rec)) await mirror(rec);
     await monitor(); // a new or moved job can pull other permits right away
     return getIssue(key);
   }
@@ -317,10 +343,15 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   }
 
   const who = async (user) => ({ by: user.id, byName: user.name || (await userName(user.id)), now: clock() });
-  const signOn = (key, user) => transition(key, user, 'edit', async (rec) => {
-    const { acts, s, rules } = await snapshot();
-    return life.signOn(rec, { ...(await who(user)), evaluation: evaluate(rec, acts, s, clock(), { rules }) });
-  });
+  async function signOn(key, user) {
+    const view = await transition(key, user, 'edit', async (rec) => {
+      const { acts, s, rules } = await snapshot();
+      return life.signOn(rec, { ...(await who(user)), evaluation: evaluate(rec, acts, s, clock(), { rules }) });
+    });
+    // Signing on is the start: move the issue along so Jira and PermitLock agree.
+    await Promise.resolve(jira.startWork?.(key)).catch((e) => console.warn(`start ${key}: ${e.message}`));
+    return view;
+  }
   const applyLocks = (key, user, note) => transition(key, user, 'edit', async (rec) => life.applyLocks(rec, { ...(await who(user)), note }));
   const removeLocks = (key, user, note) => transition(key, user, 'edit', async (rec) => life.removeLocks(rec, { ...(await who(user)), note }));
   const confirmStop = (key, user, note) => transition(key, user, 'edit', async (rec) => life.confirmStop(rec, { ...(await who(user)), note }));
@@ -359,25 +390,25 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   const cancel = (key, user, note) => transition(key, user, 'edit', async (rec) => life.cancel(rec, { by: user.id, byName: user.name || (await userName(user.id)), now: clock(), note }));
 
   /**
-   * Picks up an ordinary Jira issue labelled zone-<ID> and hazard-<type> (e.g. zone-dh1,
-   * hazard-fire-suppression-impairment) as a work order, so other teams' tickets count without
-   * anyone opening PermitLock. Records registered in the panel are left alone.
+   * Reads where and when from the issue itself. PermitLock's Zone / Hazard / Work start / Work end
+   * fields come first; plain labels (zone-dh1, hazard-hot-work) with the due date are the fallback,
+   * so other teams' ordinary tickets count without anyone opening PermitLock.
    */
-  async function ingest(key, { labels = [], duedate = null, summary } = {}) {
+  async function ingest(key, f = {}) {
     const s = await site();
-    const find = (prefix) => labels.map((l) => l.toLowerCase()).find((l) => l.startsWith(prefix))?.slice(prefix.length);
-    const zoneId = find('zone-')?.toUpperCase();
-    const hazard = find('hazard-')?.toUpperCase().replace(/-/g, '_');
-    if (!s.zones.some((z) => z.id === zoneId) || !HAZARDS[hazard]) return null;
     const existing = await read(key);
-    if (existing && (!existing.auto || TERMINAL.includes(existing.status))) return null;
-    // shortcut: the window runs from first sight to the end of the due date (or 8 h); read a
-    // start-date field if sites need to book labelled work days ahead.
-    const start = existing?.start || clock();
-    let end = duedate ? new Date(`${duedate}T23:59:59`).toISOString() : existing?.end || new Date(ms(start) + 8 * H).toISOString();
-    if (ms(end) <= ms(start)) end = new Date(ms(start) + 8 * H).toISOString();
-    if (existing && existing.zoneId === zoneId && existing.hazard === hazard && existing.end === end) return null;
-    return register(key, { kind: 'workorder', hazard, zoneId, start, end, summary }, { id: 'jira', name: 'Jira labels', system: true }, { auto: true });
+    if (existing && TERMINAL.includes(existing.status)) return null;
+    const label = (prefix) => (f.labels || []).map((l) => l.toLowerCase()).find((l) => l.startsWith(prefix))?.slice(prefix.length);
+    const zoneId = (f.zoneId || label('zone-'))?.toUpperCase();
+    const hazard = (f.hazard || label('hazard-'))?.toUpperCase().replace(/-/g, '_');
+    const equipmentId = f.equipmentId ? f.equipmentId.toUpperCase() : null;
+    if (!s.zones.some((z) => z.id === zoneId) || !HAZARDS[hazard]) return null;
+    let start = f.start ? iso(f.start) : existing?.start || clock();
+    let end = f.end ? iso(f.end) : f.duedate ? iso(`${f.duedate}T23:59:59`) : existing?.end || iso(ms(start) + 8 * H);
+    if (ms(end) <= ms(start)) end = iso(ms(start) + 8 * H);
+    if (existing && existing.zoneId === zoneId && existing.hazard === hazard && (existing.equipmentId || null) === equipmentId && existing.start === start && existing.end === end) return null;
+    const kind = existing?.kind || 'workorder';
+    return register(key, { kind, hazard, zoneId, equipmentId, start, end, summary: f.summary, sopPageId: existing?.sopPageId }, { id: 'jira', name: 'Jira fields', system: true }, { fromJira: true });
   }
 
   /** Hypothetical check: "is zone X safe for hazard Y between A and B?" */
@@ -474,5 +505,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return board(undefined, user);
   }
 
-  return { board, redact, ingest, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  return { board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }

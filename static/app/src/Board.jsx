@@ -144,7 +144,7 @@ export default function Board() {
                   <tr key={c.key + c.id} onClick={() => setSelected(c.key)}>
                     <td><Verdict verdict={c.severity} small /></td>
                     <td className="nowrap">{windowText(c.window, data.now)}</td>
-                    <td><strong>{c.key}</strong> {c.summary}<div className="muted small">vs <strong>{c.otherKey}</strong> {c.otherSummary} · {relationText(c.relation)}</div></td>
+                    <td><strong>{c.key}</strong> {c.summary}<div className="muted small">vs <strong>{c.otherKey}</strong> {c.otherSummary} · {relationText(c.relation, c)}</div></td>
                     <td className="small">{c.reason}<div className="ref">{c.ref}</div></td>
                   </tr>
                 ))}
@@ -180,8 +180,8 @@ export default function Board() {
             <div className="card-head"><h3>Demo: change the site after approval</h3></div>
             <p className="muted small">Each button creates a real work order. Watch PermitLock pull the affected permit.</p>
             <div className="demo-buttons">
-              <DemoButton busy={busy} id="fire" title="Fire team impairs sprinklers in Data Hall 1" sub="Hot work is running there right now" run={run} />
-              <DemoButton busy={busy} id="energise" title="Switching booked in Electrical Room A" sub="PDU-A3 is locked out there this afternoon" run={run} />
+              <DemoButton busy={busy} id="fire" title="Fire team isolates the DH1 pre-action valve" sub="The valve is in the Mechanical Room, but it protects Data Hall 1, where hot work is running" run={run} />
+              <DemoButton busy={busy} id="energise" title="Switching booked on busway BW-4" sub="BW-4 feeds PDU-A3 in Data Hall 1, which is locked out right now" run={run} />
               <DemoButton busy={busy} id="generator" title="Generator test booked for two days ahead" sub="Lands inside an approved chiller shutdown" run={run} />
             </div>
             {isDemo() && <DemoClock busy={busy} run={run} />}

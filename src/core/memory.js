@@ -29,6 +29,22 @@ export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 }, approvers
       if (hidden.includes(key)) return false;
       return action !== 'approve' || !approvers || approvers.includes(user.id);
     },
+    async readWork(key) {
+      return { labels: [], ...(issue(key).work || {}), summary: issue(key).summary };
+    },
+    async writeWork(key, rec) {
+      issue(key).work = { zoneId: rec.zoneId, hazard: rec.hazard, equipmentId: rec.equipmentId || null, start: rec.start, end: rec.end };
+    },
+    async syncState(key, state) {
+      issue(key).state = state;
+      issue(key).flagged = state === 'SUSPENDED';
+    },
+    async startWork(key) {
+      issue(key).status = 'In Progress';
+    },
+    async holdWork(key) {
+      issue(key).status = 'On hold';
+    },
     async visibleKeys(keys) {
       return keys.filter((k) => !hidden.includes(k));
     },

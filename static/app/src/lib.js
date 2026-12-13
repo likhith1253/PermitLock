@@ -41,11 +41,12 @@ export function ago(iso, nowIso) {
 }
 
 export const STATUS_LABEL = {
-  requested: 'Awaiting approval', approved: 'Approved', active: 'Active', suspended: 'Suspended',
-  closed: 'Closed', expired: 'Expired', cancelled: 'Cancelled', scheduled: 'Scheduled', done: 'Done',
+  requested: 'Awaiting approval', approved: 'Ready', active: 'Signed on', suspended: 'Suspended',
+  closed: 'Signed off', expired: 'Expired', cancelled: 'Cancelled', scheduled: 'Scheduled', done: 'Done',
 };
 
-export const relationText = (r) => (r === 'same' ? 'same zone' : r === 'adjacent' ? 'adjacent zone' : 'elsewhere on site');
+const EDGE_TEXT = { feeds: 'electrically upstream', cools: 'its cooling', protects: 'its fire protection' };
+export const relationText = (r, c = {}) => (r === 'same' ? 'same zone' : r === 'adjacent' ? 'adjacent zone' : r === 'dependent' ? `connected: ${EDGE_TEXT[c.edge] || c.edge}` : 'elsewhere on site');
 
 // <input type="datetime-local"> works in local time without seconds.
 export function toLocalInput(iso) {

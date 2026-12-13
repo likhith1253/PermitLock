@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { router } from '@forge/bridge';
-import { call, windowText, when, STATUS_LABEL, relationText, toLocalInput, fromLocalInput, isDemo } from './lib.js';
+import { call, windowText, when, STATUS_LABEL, relationText, toLocalInput, fromLocalInput, isDemo, ms } from './lib.js';
+
+const PERSISTS = ['ELECTRICAL_LOTO', 'FIRE_SUPPRESSION_IMPAIRMENT', 'COOLING_SHUTDOWN', 'CONFINED_SPACE'];
 
 export function Verdict({ verdict, small }) {
   const text = { CLEAR: 'Clear', WARN: 'Warning', BLOCK: 'Blocked' }[verdict] || verdict;
@@ -22,7 +24,7 @@ export function ConflictCard({ c, now, ack, onAck }) {
       <div className="conflict-body">
         <div>{c.reason}</div>
         <div className="muted small">
-          {relationText(c.relation)} · overlap {windowText(c.window, now)} · <span className="ref">{c.ref}</span>
+          {relationText(c.relation, c)} · overlap {windowText(c.window, now)} · <span className="ref">{c.ref}</span>
           {c.pending && ' · not approved yet'}
         </div>
         {onAck && c.severity === 'WARN' && (
@@ -134,6 +136,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
   const [editing, setEditing] = useState(false);
   const [ack, setAck] = useState({});
   const [busy, setBusy] = useState(false);
+  const [safe, setSafe] = useState(null);
 
   const load = () => call('getIssue', { key: issueKey }).then(setData).catch((e) => setErr(e.message));
   useEffect(() => {
@@ -174,11 +177,16 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
 
   const now = data.now;
   const isPermit = a.kind === 'permit';
-  const canApprove = isPermit && ['requested', 'suspended'].includes(a.status);
-  const canClose = isPermit ? ['approved', 'active', 'suspended'].includes(a.status) : a.status === 'scheduled';
-  const canCancel = isPermit ? a.status === 'requested' : a.status === 'scheduled';
+  const locked = a.locks === 'applied';
+  const stopPending = a.status === 'suspended' && a.suspension?.stopConfirmed === false;
+  const canApprove = isPermit && (a.status === 'requested' || (a.status === 'suspended' && !stopPending));
+  const inWindow = ms(a.start) <= ms(now) && ms(now) < ms(a.end);
+  const canSignOn = isPermit && a.status === 'approved' && inWindow;
+  const canLock = isPermit && a.status === 'active' && !locked && PERSISTS.includes(a.hazard);
+  const canClose = !locked && !stopPending && (isPermit ? ['approved', 'active', 'suspended'].includes(a.status) : a.status === 'scheduled');
+  const canCancel = !locked && (isPermit ? a.status === 'requested' : a.status === 'scheduled');
   const lastSuspend = [...(a.audit || [])].reverse().find((x) => x.action === 'SUSPENDED');
-  const wasActive = a.suspension && (a.audit || []).some((x) => x.action === 'ACTIVATED' && x.at <= a.suspension.at && x.at >= (a.approvedAt || ''));
+  const wasActive = !!a.suspension?.wasActive;
 
   return (
     <div className="panel">
@@ -193,9 +201,20 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
         <div className="banner danger">
           <div className="banner-title">{wasActive ? '⛔ STOP WORK — permit pulled while work was in progress' : '⛔ Permit suspended'}</div>
           <div>{a.suspension?.reason}</div>
-          <div className="small">Suspended {when(lastSuspend?.at || a.suspension?.at, now)} by PermitLock. Make the area safe; a safety authority must re-approve before work resumes.</div>
+          <div className="small">Suspended {when(lastSuspend?.at || a.suspension?.at, now)} by PermitLock.
+            {stopPending ? ' Stop the work, make the area safe, then confirm below. The shift lead is alerted until someone does.' : ' A safety authority must re-approve before work resumes.'}
+            {a.suspension?.escalations > 0 && <strong> Escalated {a.suspension.escalations}×.</strong>}
+          </div>
+          {stopPending && <button className="primary big" disabled={busy} onClick={() => act('confirmStop')}>Stopped and made safe</button>}
         </div>
       )}
+      {locked && (
+        <div className="banner lock">
+          <div className="banner-title">Locks applied {when(a.locksAppliedAt, now)}</div>
+          <div className="small">This isolation counts as a hazard until the locks are removed, whatever the permit window says.</div>
+        </div>
+      )}
+      {a.overrun && a.status === 'active' && <div className="banner warn">The permit window has passed and work is still signed on. Sign off or extend the permit.</div>}
       {a.causedSuspensionOf?.length > 0 && (
         <div className="banner warn">
           <div className="banner-title">This work pulled {a.causedSuspensionOf.length === 1 ? 'a permit' : `${a.causedSuspensionOf.length} permits`}</div>
@@ -208,6 +227,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
       <dl className="meta">
         <dt>Work</dt><dd>{a.hazardLabel}</dd>
         <dt>Zone</dt><dd>{a.zoneName} <span className="muted">({a.zoneId})</span></dd>
+        {a.equipmentId && <><dt>Equipment</dt><dd>{a.equipmentName} <span className="muted">({a.equipmentId})</span></dd></>}
         <dt>Window</dt><dd>{windowText(a, now)}</dd>
         <dt>Requested by</dt><dd>{a.requestedByName}</dd>
         {isPermit && <><dt>Approved by</dt><dd>{a.approvedByName && a.status !== 'requested' ? a.approvedByName : '—'}</dd></>}
@@ -226,8 +246,20 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
         </>
       )}
 
+      {a.verdict === 'BLOCK' && !['closed', 'expired', 'cancelled', 'done'].includes(a.status) && (
+        <div className="safe-window">
+          {!safe && <button className="link" onClick={async () => setSafe(await call('nextSafeWindow', { key: issueKey }).catch((e) => ({ reason: e.message })))}>Find the next safe window</button>}
+          {safe?.start && <div><strong>Earliest safe window:</strong> {windowText(safe, now)} <span className="muted small">(advisory{safe.verdict === 'WARN' ? ', has warnings' : ''})</span></div>}
+          {safe && !safe.start && <div className="muted">{safe.reason}{safe.blockedBy?.length ? `: ${safe.blockedBy.map((b) => b.otherKey).join(', ')}` : ''}</div>}
+        </div>
+      )}
+
       {err && <div className="error">{err}</div>}
       <div className="actions">
+        {canSignOn && <button className="primary big" disabled={busy || a.verdict === 'BLOCK'} onClick={() => act('signOn')}>Sign on (start work)</button>}
+        {isPermit && a.status === 'approved' && !inWindow && <span className="muted small">Ready. Sign on opens {when(a.start, now)}.</span>}
+        {canLock && <button disabled={busy} onClick={() => act('applyLocks', { note: window.prompt('Lock or isolation points (e.g. CB-7, lock L-112)') || '' })}>Locks applied</button>}
+        {locked && <button disabled={busy} onClick={() => act('removeLocks', { note: window.prompt('Locks removed. Any notes?') || '' })}>Locks removed</button>}
         {canApprove && (
           <button className="primary" disabled={busy || a.verdict === 'BLOCK' || warns.some((w) => !ack[w.id])}
             title={a.verdict === 'BLOCK' ? 'Resolve blocking conflicts first' : ''}
@@ -235,7 +267,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
             {a.status === 'suspended' ? 'Re-approve' : 'Approve permit'}
           </button>
         )}
-        {canClose && <button disabled={busy} onClick={() => act('close')}>{isPermit ? 'Close permit (work done)' : 'Mark done'}</button>}
+        {canClose && <button disabled={busy} onClick={() => act('close')}>{isPermit ? 'Sign off (area made safe)' : 'Mark done'}</button>}
         {canCancel && <button disabled={busy} onClick={() => act('cancel')}>Cancel</button>}
         {!['closed', 'expired', 'cancelled', 'done'].includes(a.status) && <button className="link" onClick={() => setEditing(true)}>Edit details</button>}
       </div>

@@ -287,12 +287,15 @@ test('INGEST: a plain labelled Jira ticket from another team pulls an active per
   assert.equal(await t.svc.ingest(ticket, { labels: ['facilities', 'note'], summary: 'x' }), null, 'unlabelled tickets are ignored');
   await t.svc.ingest(ticket, { labels: ['Zone-DH1', 'hazard-fire-suppression-impairment'], duedate: '2026-12-15', summary: 'Sprinkler valve swap' });
   const rec = await t.store.get(`act:${ticket}`);
-  assert.equal(rec.auto, true);
   assert.equal(rec.kind, 'workorder');
   assert.equal((await t.svc.getIssue(hot)).activity.status, 'suspended');
   assert.ok(t.jira.issues.get(hot).labels.includes('permit-suspended'));
-  // Panel-registered records are never overwritten by labels.
-  assert.equal(await t.svc.ingest(hot, { labels: ['zone-era', 'hazard-inspection'] }), null);
+  // The permit's own PermitLock fields win over stray labels.
+  assert.equal(await t.svc.ingest(hot, { ...(await t.jira.readWork(hot)), labels: ['zone-era', 'hazard-inspection'] }), null);
+  // The ticket now carries the fields, and Jira shows the state.
+  assert.equal(t.jira.issues.get(hot).state, 'SUSPENDED');
+  assert.equal(t.jira.issues.get(hot).flagged, true);
+  assert.equal(t.jira.issues.get(hot).status, 'On hold');
 });
 
 test('DEPENDENCY: energising a busway two rooms away conflicts with the PDU it feeds', async () => {
@@ -370,4 +373,22 @@ test('sign-on is refused if the site changed since approval', async () => {
   await t.svc.register(wo, { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'DH1', start: t.at(0), end: t.at(1) }, fire);
   // The monitor already pulled it, so signing on is impossible either way.
   await assert.rejects(t.svc.signOn(key, ravi), { code: 'BAD_STATE' });
+});
+
+test('FIELDS: editing Work start/end in Jira moves the job; panel edits write the fields', async () => {
+  const t = setup();
+  const k = await t.jira.createIssue({ summary: 'Thermal scan' });
+  // Someone fills in the fields on the issue in Jira.
+  t.jira.issues.get(k).work = { zoneId: 'dh2', hazard: 'inspection', start: t.at(1), end: t.at(2) };
+  await t.svc.ingest(k, await t.jira.readWork(k));
+  assert.equal((await t.svc.read(k)).zoneId, 'DH2');
+  Object.assign(t.jira.issues.get(k).work, { start: t.at(3), end: t.at(4) });
+  await t.svc.ingest(k, await t.jira.readWork(k));
+  assert.equal((await t.svc.read(k)).start, t.at(3));
+  const p = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(p, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: t.at(1), end: t.at(2) }, ravi);
+  assert.equal((await t.jira.readWork(p)).zoneId, 'DH1');
+  assert.equal(t.jira.issues.get(p).state, 'REQUESTED');
+  await t.svc.approve(p, priya);
+  assert.equal(t.jira.issues.get(p).state, 'READY');
 });

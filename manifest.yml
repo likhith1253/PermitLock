@@ -12,6 +12,58 @@ modules:
         function: resolver
       title: PermitLock
       icon: resource:main;logo.svg
+  jira:issueContext:
+    - key: permitlock-context
+      resource: main
+      resolver:
+        function: resolver
+      title: PermitLock
+      label: PermitLock
+      dynamicProperties:
+        function: issue-context-status
+  jira:customField:
+    - key: permitlock-zone
+      name: Zone
+      description: PermitLock site zone (e.g. DH1, ERA).
+      type: string
+    - key: permitlock-hazard
+      name: Hazard
+      description: PermitLock hazard type (e.g. HOT_WORK, ELECTRICAL_LOTO).
+      type: string
+    - key: permitlock-equipment
+      name: Equipment
+      description: PermitLock equipment id, optional (e.g. PDU-A3, BW-4).
+      type: string
+    - key: permitlock-work-start
+      name: Work start
+      description: When the work starts.
+      type: datetime
+    - key: permitlock-work-end
+      name: Work end
+      description: When the work ends.
+      type: datetime
+    - key: permitlock-state
+      name: PermitLock state
+      description: Set by PermitLock. REQUESTED, READY, ACTIVE, SUSPENDED, LOCKS APPLIED, SIGNED OFF.
+      type: string
+      readOnly: true
+  jira:workflowValidator:
+    - key: permitlock-validator
+      name: PermitLock permit check
+      description: Blocks starting work on a permit nobody signed on to, and finishing one while locks are applied.
+      function: validate-transition
+  jira:jqlFunction:
+    - key: permitlock-conflicts
+      name: permitConflicts
+      arguments:
+        - name: issueKey
+          required: true
+      types:
+        - issue
+      operators:
+        - in
+        - not in
+      function: jql-permit-conflicts
   trigger:
     - key: permitlock-issue-events
       function: on-issue-event
@@ -157,6 +209,12 @@ modules:
       handler: index.actionUpcomingConflicts
     - key: action-site-model
       handler: index.actionSiteModel
+    - key: validate-transition
+      handler: index.validateTransition
+    - key: jql-permit-conflicts
+      handler: index.jqlPermitConflicts
+    - key: issue-context-status
+      handler: index.issueContextStatus
 resources:
   - key: main
     path: static/app/build

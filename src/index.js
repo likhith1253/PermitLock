@@ -27,6 +27,11 @@ resolver.define('register', safe(({ payload, context }) => service().register(pa
 resolver.define('approve', safe(({ payload, context }) => service().approve(payload.key, userOf(context), payload.acknowledge || [])));
 resolver.define('close', safe(({ payload, context }) => service().close(payload.key, userOf(context), payload.note)));
 resolver.define('cancel', safe(({ payload, context }) => service().cancel(payload.key, userOf(context), payload.note)));
+resolver.define('signOn', safe(({ payload, context }) => service().signOn(payload.key, userOf(context))));
+resolver.define('applyLocks', safe(({ payload, context }) => service().applyLocks(payload.key, userOf(context), payload.note)));
+resolver.define('removeLocks', safe(({ payload, context }) => service().removeLocks(payload.key, userOf(context), payload.note)));
+resolver.define('confirmStop', safe(({ payload, context }) => service().confirmStop(payload.key, userOf(context), payload.note)));
+resolver.define('nextSafeWindow', safe(({ payload, context }) => service().nextSafeWindow(payload, userOf(context))));
 resolver.define('checkZone', safe(({ payload, context }) => service().checkZone(payload, userOf(context))));
 resolver.define('seedDemo', safe(({ context }) => service().seedDemo({}, userOf(context))));
 resolver.define('simulate', safe(({ payload, context }) => service().simulate(payload.event, userOf(context))));
@@ -39,9 +44,9 @@ export async function onIssueEvent(event) {
     await forgeStore.del(`act:${key}`);
     await forgeStore.del(`arch:${key}`);
   } else if (key) {
-    // Labelled tickets from any team join the site picture on their own.
-    const fields = await forgeJira().getIssueFields(key).catch(() => null);
-    if (fields) await service().ingest(key, fields).catch((e) => console.warn(`ingest ${key}: ${e.message}`));
+    // Any issue with PermitLock fields (or zone-/hazard- labels) joins the site picture on its own.
+    const work = await forgeJira().readWork(key).catch((e) => console.warn(`read ${key}: ${e.message}`));
+    if (work) await service().ingest(key, work).catch((e) => console.warn(`ingest ${key}: ${e.message}`));
   }
   if (key && event.eventType !== 'avi:jira:deleted:issue' && event?.issue?.fields?.status?.statusCategory?.key === 'done') {
     const rec = await forgeStore.get(`act:${key}`);
@@ -59,7 +64,7 @@ export async function onSchedule() {
 
 // Rovo agent / MCP actions. All read-only, all answer as the calling user: issues they can't
 // open in Jira show as "Restricted work item". No caller id means nothing is shown by name.
-const caller = (payload, context) => ({ id: context?.principal?.accountId || payload?.context?.accountId || null });
+const caller = (payload, context) => ({ id: context?.accountId || context?.principal?.accountId || payload?.context?.accountId || null });
 const asText = (obj) => JSON.stringify(obj, null, 1);
 const pick = (c) => ({ issue: c.otherKey, summary: c.otherSummary, severity: c.severity, relation: c.relation, reason: c.reason, standard: c.ref, overlap: c.window });
 
@@ -107,4 +112,49 @@ export async function actionSiteModel() {
     adjacency: s.adjacency,
     hazards: Object.entries(HAZARDS).map(([id, h]) => ({ id, label: h.label, examples: h.hint })),
   });
+}
+
+// Workflow validator: Jira refuses to start work on a permit nobody signed on to, and refuses to
+// finish one while locks are still applied. Issues PermitLock doesn't track pass through.
+export async function validateTransition(args) {
+  try {
+    const key = args?.issue?.key;
+    const rec = key && (await service().read(key));
+    if (!rec || rec.kind !== 'permit') return { result: true };
+    const to = await forgeJira().statusCategory(args.transition?.to?.id);
+    if (to === 'indeterminate' && rec.status !== 'active') {
+      const why = rec.status === 'suspended' ? `it is suspended: ${rec.suspension?.reason || ''}` : `it is ${rec.status}. Sign on in the PermitLock panel first`;
+      return { result: false, errorMessage: `PermitLock: work cannot start on ${key} because ${why}` };
+    }
+    if (to === 'done' && rec.locks === 'applied') {
+      return { result: false, errorMessage: `PermitLock: locks are still applied on ${key}. Remove them and sign off in the PermitLock panel.` };
+    }
+    return { result: true };
+  } catch (e) {
+    console.error(e);
+    // Fail closed for permits: a validator that can't check must not wave work through.
+    return { result: false, errorMessage: 'PermitLock could not check this permit right now. Try again.' };
+  }
+}
+
+// JQL: issue in permitConflicts("KAN-8") -> every live job that conflicts with KAN-8.
+export async function jqlPermitConflicts(args) {
+  const key = String(args?.clause?.arguments?.[0] || '').toUpperCase();
+  const view = key ? await service().getIssue(key).catch(() => null) : null;
+  const keys = [...new Set((view?.activity?.conflicts || []).map((c) => c.otherKey))];
+  const not = args?.clause?.operator === 'not in';
+  if (!keys.length) return { jql: not ? 'id > 0' : 'id < 0' };
+  return { jql: `key ${not ? 'not in' : 'in'} (${keys.join(',')})` };
+}
+
+// Issue sidebar lozenge.
+const LOZENGE = { ACTIVE: 'inprogress', READY: 'new', REQUESTED: 'default', SUSPENDED: 'removed', 'LOCKS APPLIED': 'moved', SCHEDULED: 'default', 'SIGNED OFF': 'success', DONE: 'success' };
+export async function issueContextStatus(payload) {
+  const key = payload?.extension?.issue?.key;
+  const rec = key && (await service().read(key).catch(() => null));
+  if (!rec) return { status: { type: 'lozenge', value: { label: 'Not tracked', type: 'default' } } };
+  const svc = service();
+  const state = svc.stateOf(rec);
+  const label = rec.status === 'suspended' ? 'Suspended' : state.charAt(0) + state.slice(1).toLowerCase();
+  return { status: { type: 'lozenge', value: { label, type: LOZENGE[state] || 'default' } } };
 }

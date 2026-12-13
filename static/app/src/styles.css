@@ -164,3 +164,7 @@ button.link { border: 0; background: none; color: var(--blue); padding: 4px 0; }
 .seg button:last-child { border-radius: 0 6px 6px 0; }
 .seg button.on { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 600; }
 .preview-head { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.banner.lock { background: #fff4e5; border: 1px solid #f5a623; }
+.banner.danger button.big { margin-top: 10px; background: #fff; color: var(--red); border: 0; }
+button.big { padding: 10px 16px; font-size: 15px; font-weight: 700; }
+.safe-window { margin: 10px 0; padding: 8px 10px; border: 1px dashed var(--line, #ccc); border-radius: 8px; }

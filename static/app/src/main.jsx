@@ -11,7 +11,7 @@ function App() {
     view.getContext().then(setCtx);
   }, []);
   if (!ctx) return <div className="loading">Loading PermitLock…</div>;
-  if (ctx.moduleKey === 'permitlock-panel') return <Panel issueKey={ctx.extension.issue.key} embedded />;
+  if (ctx.moduleKey === 'permitlock-panel' || ctx.moduleKey === 'permitlock-context') return <Panel issueKey={ctx.extension.issue.key} embedded />;
   return <Board />;
 }
 
