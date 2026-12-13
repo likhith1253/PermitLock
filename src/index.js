@@ -53,6 +53,7 @@ resolver.define('rotateSignalSecret', safe(async ({ context }) => {
 resolver.define('findUsers', safe(({ payload, context }) => service().findUsers(payload.query, userOf(context))));
 resolver.define('saveSettings', safe(({ payload, context }) => service().saveSettings(payload, userOf(context))));
 resolver.define('saveRules', safe(({ payload, context }) => service().saveRules(payload, userOf(context))));
+resolver.define('findPages', safe(({ payload }) => (String(payload.text || '').trim().length < 2 ? [] : forgeJira().findPages(payload.text.trim()))));
 resolver.define('sitePermits', safe(() => sitePermits()));
 resolver.define('seedDemo', safe(({ context }) => service().seedDemo({}, userOf(context))));
 resolver.define('simulate', safe(({ payload, context }) => service().simulate(payload.event, userOf(context))));

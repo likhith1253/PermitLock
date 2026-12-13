@@ -4,6 +4,21 @@ import { call, windowText, when, STATUS_LABEL, relationText, toLocalInput, fromL
 
 const PERSISTS = ['ELECTRICAL_LOTO', 'FIRE_SUPPRESSION_IMPAIRMENT', 'COOLING_SHUTDOWN', 'CONFINED_SPACE'];
 
+// Suggest Confluence pages as the user types a title; picking one stores its id.
+function SopMatches({ text, pick }) {
+  const [pages, setPages] = useState([]);
+  useEffect(() => {
+    if (isDemo() || /^\d+$/.test(text) || text.trim().length < 2) return setPages([]);
+    const t = setTimeout(() => call('findPages', { text }).then(setPages).catch(() => setPages([])), 300);
+    return () => clearTimeout(t);
+  }, [text]);
+  return pages.length ? (
+    <span className="sop-matches">
+      {pages.map((p) => <button type="button" key={p.id} className="link" onClick={() => pick(p)}>{p.title} (v{p.version})</button>)}
+    </span>
+  ) : null;
+}
+
 export function Verdict({ verdict, small }) {
   const text = { CLEAR: 'Clear', WARN: 'Warning', BLOCK: 'Blocked' }[verdict] || verdict;
   return <span className={`verdict v-${verdict}${small ? ' small' : ''}`}>{text}</span>;
@@ -71,6 +86,7 @@ export function WorkForm({ data, initial, submitLabel, onSubmit, onCancel, showS
     setBusy(true);
     setErr(null);
     try {
+      if (!isDemo() && f.sopPageId.trim() && !/^\d+$/.test(f.sopPageId.trim())) throw new Error('Pick the procedure page from the suggestions (or enter its page id).');
       await onSubmit({ kind: f.kind, hazard: f.hazard, zoneId: f.zoneId, start: fromLocalInput(f.start), end: fromLocalInput(f.end), sopPageId: f.sopPageId.trim() || null, summary: f.summary.trim() });
     } catch (e2) {
       setErr(e2.message);
@@ -108,8 +124,9 @@ export function WorkForm({ data, initial, submitLabel, onSubmit, onCancel, showS
       <label className="field">Starts<input type="datetime-local" value={f.start} onChange={set('start')} required /></label>
       <label className="field">Ends<input type="datetime-local" value={f.end} onChange={set('end')} required /></label>
       {f.kind === 'permit' && (
-        <label className="field wide">Procedure (Confluence page id, optional)
-          <input value={f.sopPageId} onChange={set('sopPageId')} placeholder={isDemo() ? 'hot-work' : 'e.g. 65538'} />
+        <label className="field wide">Procedure (Confluence page, optional)
+          <input value={f.sopPageId} onChange={set('sopPageId')} placeholder={isDemo() ? 'hot-work' : 'Type part of the page title, or a page id'} />
+          <SopMatches text={f.sopPageId} pick={(p) => setF({ ...f, sopPageId: p.id })} />
           <span className="hint">PermitLock records the page version at approval and suspends the permit if the procedure changes.</span>
         </label>
       )}
@@ -277,7 +294,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
       <ol className="audit">
         {[...a.audit].reverse().map((x, i) => (
           <li key={i} className={`audit-${x.action}`}>
-            <span className="audit-action">{x.action}</span> <span className="muted small">{when(x.at, now)} · {x.by}</span>
+            <span className="audit-action">{x.action}</span> <span className="muted small">{when(x.at, now)} · {x.by === a.requestedBy ? a.requestedByName : x.by === a.approvedBy ? a.approvedByName || x.by : x.by}</span>
             {x.note && <div className="small">{x.note}</div>}
           </li>
         ))}

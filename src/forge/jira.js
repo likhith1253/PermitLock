@@ -160,6 +160,14 @@ export function forgeJira() {
       const page = await res.json();
       return { version: page.version?.number ?? null, title: page.title };
     },
+    // shortcut: filters page titles client-side from the 250 newest pages (no search scope needed);
+    // switch to CQL search (search:confluence) once sites have more procedures than that.
+    async findPages(text) {
+      const res = await asUser().requestConfluence(route`/wiki/api/v2/pages?limit=250&sort=-modified-date`, { headers: { Accept: 'application/json' } });
+      if (!res.ok) return [];
+      const q = text.toLowerCase();
+      return ((await res.json()).results || []).filter((p) => p.title.toLowerCase().includes(q)).slice(0, 8).map((p) => ({ id: p.id, title: p.title, version: p.version?.number ?? null }));
+    },
   };
 }
 
