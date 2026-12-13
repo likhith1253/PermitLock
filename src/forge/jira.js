@@ -68,7 +68,9 @@ export function forgeJira() {
       await setAppField(key, 'end', rec.end);
     },
     /** Mirror PermitLock's state onto the issue: state field, plus the Flagged marker while suspended. */
-    async syncState(key, state) {
+    async syncState(key, state, rec = {}) {
+      // Issue property: readable without screen config, indexed for JQL (issue.property[permitlock].state).
+      await call('PUT', route`/rest/api/3/issue/${key}/properties/permitlock`, { state, zone: rec.zoneId || null, hazard: rec.hazard || null, kind: rec.kind || null });
       await setAppField(key, 'state', state);
       const f = await fields();
       if (f.flagged) await call('PUT', route`/rest/api/3/issue/${key}`, { fields: { [f.flagged]: state === 'SUSPENDED' ? [{ value: 'Impediment' }] : null } });
@@ -181,5 +183,20 @@ export async function learnFields() {
     if (f) ids[k] = f.id;
   }
   ids.flagged = all.find((x) => x.name === 'Flagged')?.id;
-  if (Object.keys(FIELD_KEYS).every((k) => ids[k])) await forgeStore.set('fieldIds', ids);
+  if (!Object.keys(FIELD_KEYS).every((k) => ids[k])) return false;
+  await forgeStore.set('fieldIds', ids);
+  return true;
+}
+
+/** For Confluence: every issue PermitLock has a state on, newest first. Read from Jira, the source of truth. */
+export async function sitePermits() {
+  const jql = 'issue.property[permitlock].state is not EMPTY ORDER BY updated DESC';
+  // As the reader, so a Confluence page never shows issues they can't open in Jira.
+  const res = await asUser().requestJira(route`/rest/api/3/search/jql?jql=${jql}&maxResults=50&fields=summary,status&properties=permitlock`, { headers: JSON_HEADERS });
+  if (!res.ok) throw new Error(`Jira search failed: ${res.status}`);
+  const body = await res.json();
+  return (body.issues || []).map((i) => {
+    const p = i.properties?.permitlock || {};
+    return { key: i.key, summary: i.fields.summary, state: p.state, zoneId: p.zone, hazard: p.hazard, status: i.fields.status?.name };
+  });
 }

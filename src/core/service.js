@@ -106,7 +106,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   // Jira mirrors are best-effort: a failed field write must never block a safety state change.
   async function mirror(rec) {
     try {
-      await jira.syncState?.(rec.key, stateOf(rec));
+      await jira.syncState?.(rec.key, stateOf(rec), rec);
     } catch (e) {
       console.warn(`state sync ${rec.key}: ${e.message}`);
       await syncFailed(rec.key, e);
@@ -618,5 +618,11 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return board(undefined, user);
   }
 
-  return { signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  /** Write the state field on every live record (after field ids are first learned). */
+  async function resyncStates() {
+    // In parallel: resolvers have a short time limit and a serial pass gets cut off on bigger sites.
+    await Promise.all((await activities()).filter((r) => !r.signal).map(mirror));
+  }
+
+  return { resyncStates, signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }

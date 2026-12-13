@@ -5,6 +5,27 @@ modules:
       resolver:
         function: resolver
       title: PermitLock
+  jira:entityProperty:
+    - key: permitlock-issue-property
+      entityType: issue
+      propertyKey: permitlock
+      values:
+        - path: state
+          type: string
+          searchAlias: permitlockState
+        - path: zone
+          type: string
+          searchAlias: permitlockZone
+        - path: hazard
+          type: string
+          searchAlias: permitlockHazard
+  macro:
+    - key: permitlock-status
+      resource: main
+      resolver:
+        function: resolver
+      title: PermitLock site status
+      description: Live permit-to-work states from Jira, for SOP, briefing and handover pages.
   webtrigger:
     - key: permitlock-signal
       function: on-signal

@@ -4,7 +4,7 @@ import * as resolverPkg from '@forge/resolver';
 import { createService, ServiceError } from './core/service.js';
 import { HAZARDS } from './core/catalog.js';
 import { forgeStore } from './forge/store.js';
-import { learnFields, forgeJira } from './forge/jira.js';
+import { learnFields, forgeJira, sitePermits } from './forge/jira.js';
 
 const service = () => createService({ store: forgeStore, jira: forgeJira() });
 const userOf = (context) => ({ id: context.accountId });
@@ -25,6 +25,11 @@ const Resolver = resolverPkg.default?.default || resolverPkg.default;
 const resolver = new Resolver();
 resolver.define('getBoard', safe(async ({ payload, context }) => {
   await learnFields().catch((e) => console.warn(`learn fields: ${e.message}`));
+  // Once field ids are known, write the state field on records that predate it.
+  if ((await forgeStore.get('fieldIds')) && !(await forgeStore.get('statesSynced3'))) {
+    await service().resyncStates();
+    await forgeStore.set('statesSynced3', true);
+  }
   return service().board(payload?.at, userOf(context));
 }));
 resolver.define('getIssue', safe(async ({ payload, context }) => (await learnFields().catch(() => {}), service().getIssue(payload?.key || context.extension?.issue?.key, userOf(context)))));
@@ -48,6 +53,7 @@ resolver.define('rotateSignalSecret', safe(async ({ context }) => {
 resolver.define('findUsers', safe(({ payload, context }) => service().findUsers(payload.query, userOf(context))));
 resolver.define('saveSettings', safe(({ payload, context }) => service().saveSettings(payload, userOf(context))));
 resolver.define('saveRules', safe(({ payload, context }) => service().saveRules(payload, userOf(context))));
+resolver.define('sitePermits', safe(() => sitePermits()));
 resolver.define('seedDemo', safe(({ context }) => service().seedDemo({}, userOf(context))));
 resolver.define('simulate', safe(({ payload, context }) => service().simulate(payload.event, userOf(context))));
 export const handler = resolver.getDefinitions();

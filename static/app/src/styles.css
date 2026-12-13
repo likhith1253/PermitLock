@@ -175,3 +175,8 @@ button.big { padding: 10px 16px; font-size: 15px; font-weight: 700; }
 .admin table.rules td, .admin table.rules th { border-bottom: 1px solid #e5e7eb; padding: 6px; text-align: left; vertical-align: top; }
 .banner.ok { background: #e3fcef; border: 1px solid #abf5d1; }
 .rule-save { margin: 10px 0; }
+.status-macro table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.status-macro td { padding: 4px 6px; border-bottom: 1px solid #eee; }
+.state-pill { font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: #f1f2f4; }
+.state-SUSPENDED .state-pill { background: var(--red, #c9372c); color: #fff; }
+.state-LOCKS-APPLIED .state-pill { background: #f5a623; }
