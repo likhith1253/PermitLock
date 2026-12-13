@@ -3,7 +3,7 @@ import { DEFAULT_SITE } from './site.js';
 import { evaluate, validateActivity, ms, isLiveHazard, endOf } from './engine.js';
 import * as life from './lifecycle.js';
 import { runMonitor } from './monitor.js';
-import { demoBaseline, DEMO_EVENTS } from './demo.js';
+import { demoBaseline, DEMO_EVENTS, DEMO_SIGNAL } from './demo.js';
 
 const H = 3600_000;
 const TERMINAL = ['closed', 'expired', 'cancelled', 'done'];
@@ -645,35 +645,63 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   /** Create the demo scenario as real issues. Only over an empty store or earlier demo data. */
   async function seedDemo({ withSop = false } = {}, user) {
     await requireAdmin(user);
-    const tracked = [...(await store.list('act:')), ...(await store.list('arch:'))];
-    if (tracked.some((e) => !e.value.demo)) {
-      throw new ServiceError('NOT_DEMO', 'PermitLock already tracks real work on this site, so the demo will not reset it.');
+    // Live real work blocks the demo. Finished real work is history: kept, never wiped.
+    const live = (await store.list('act:')).filter((e) => !e.value.demo && !TERMINAL.includes(e.value.status));
+    if (live.length) {
+      throw new ServiceError('NOT_DEMO', `PermitLock already tracks real work on this site (${live.map((e) => e.value.key).slice(0, 5).join(', ')}), so the demo will not reset it.`);
     }
-    for (const prefix of ['act:', 'arch:', 'alert:', 'fx:', 'out:']) {
+    for (const prefix of ['act:', 'arch:']) {
+      for (const e of await store.list(prefix)) {
+        if (!e.value.demo) continue;
+        // Resolve the old demo ticket in Jira so resets don't pile up open issues.
+        if (!e.value.signal) await jira.finishWork?.(e.value.key).catch(() => {});
+        await store.del(e.key);
+      }
+    }
+    for (const prefix of ['alert:', 'fx:', 'out:']) {
       for (const e of await store.list(prefix)) await store.del(e.key);
     }
     const now = clock();
     const s = await site();
     const acts = [];
-    for (const item of demoBaseline(now)) {
+    for (const item of demoBaseline(now, (await settings()).timezone)) {
       const key = await jira.createIssue({ summary: item.summary, description: `${item.kind === 'permit' ? 'Permit to work' : 'Work order'} created by the PermitLock demo.` });
       let rec = {
         key, summary: item.summary, kind: item.kind, hazard: item.hazard, zoneId: item.zoneId, equipmentId: item.equipmentId || null, start: item.start, end: item.end,
         sopPageId: withSop && item.sop ? item.sop : null, status: item.kind === 'permit' ? 'requested' : 'scheduled',
         requestedBy: item.requester.id, requestedByName: item.requester.name, acknowledged: [], notified: [], suspension: null, createdAt: now, demo: true,
-        audit: [{ at: now, by: item.requester.name, action: item.kind === 'permit' ? 'REQUESTED' : 'SCHEDULED', note: 'Demo data' }],
+        audit: [{ at: item.close ? iso(ms(item.start) - 20 * 60_000) : now, by: item.requester.name, action: item.kind === 'permit' ? 'REQUESTED' : 'SCHEDULED', note: 'Demo data' }],
       };
       if (item.approver) {
         let sopVersion = null;
         if (rec.sopPageId) sopVersion = (await jira.getPageVersion(rec.sopPageId).catch(() => ({}))).version ?? null;
-        rec = life.approve(rec, { by: item.approver.id, byName: item.approver.name, now, evaluation: evaluate(rec, acts, s, now), acknowledge: [], sopVersion });
-        if (item.signOn) rec = life.signOn(rec, { by: item.requester.id, byName: item.requester.name, now, evaluation: evaluate(rec, acts, s, now) });
+        const at = item.close ? item.start : now; // a job already signed off happened at its own time
+        rec = life.approve(rec, { by: item.approver.id, byName: item.approver.name, now: at, evaluation: evaluate(rec, acts, s, at), acknowledge: [], sopVersion });
+        if (item.signOn) rec = life.signOn(rec, { by: item.requester.id, byName: item.requester.name, now: at, evaluation: evaluate(rec, acts, s, at) });
         if (item.locks) rec = life.applyLocks(rec, { by: item.requester.id, byName: item.requester.name, now, note: item.locks });
+        if (item.handover) rec = life.offerHandover(rec, { by: item.requester.id, byName: item.requester.name, now, to: item.handover.to.id, toName: item.handover.to.name, note: item.handover.note });
+        if (item.close) {
+          // Signed off earlier today: back-date the steps so the audit trail reads like a real shift.
+          rec = life.close(rec, { by: item.requester.id, byName: item.requester.name, now: item.end, note: item.close });
+          await enqueue({ id: `PACK:${key}:${item.end}`, type: 'SIGNED_OFF', key, summary: rec.summary, at: now });
+        }
       }
       acts.push(rec);
       await store.set(`act:${key}`, { ...rec, rev: 1 });
     }
+    const sig = await signal(DEMO_SIGNAL);
+    const sigRec = await store.get(`act:${sig.key}`);
+    if (sigRec) await store.set(`act:${sig.key}`, { ...sigRec, demo: true });
     await monitor();
+    await flush(Object.fromEntries(acts.map((a) => [a.key, a])));
+    // Put the demo into Jira itself: fields, state property (JQL, Confluence), and In Progress for signed-on work.
+    await Promise.all(acts.map(async (a) => {
+      const rec = (await read(a.key)) || a;
+      await jira.writeWork?.(rec.key, rec).catch((e) => syncFailed(rec.key, e));
+      await mirror(rec);
+      if (rec.status === 'active') await jira.startWork?.(rec.key).catch(() => {});
+      if (rec.status === 'closed') await jira.finishWork?.(rec.key).catch(() => {});
+    }));
     return board();
   }
 
@@ -682,7 +710,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     await requireAdmin(user);
     const def = DEMO_EVENTS[eventKey];
     if (!def) throw new ServiceError('INVALID', `Unknown demo event: ${eventKey}`);
-    const item = def.build(clock());
+    const item = def.build(clock(), (await settings()).timezone);
     const key = await jira.createIssue({ summary: item.summary, description: 'Work order created by the PermitLock demo.' });
     await register(key, item, { ...item.requester, system: true }, { demo: true });
     return board(undefined, user);

@@ -68,8 +68,9 @@ export async function onIssueEvent(event) {
   if (key && event.eventType === 'avi:jira:deleted:issue') {
     await forgeStore.del(`act:${key}`);
     await forgeStore.del(`arch:${key}`);
-  } else if (key) {
-    // Any issue with PermitLock fields (or zone-/hazard- labels) joins the site picture on its own.
+  } else if (key && event?.issue?.fields?.status?.statusCategory?.key !== 'done') {
+    // Any open issue with PermitLock fields (or zone-/hazard- labels) joins the site picture on its own.
+    // A resolved ticket is finished work, not new work, so it is never imported.
     const work = await forgeJira().readWork(key).catch(async (e) => { console.warn(`read ${key}: ${e.message}`); await service().syncFailed(key, e); });
     if (work) await service().ingest(key, work).catch(async (e) => { console.warn(`ingest ${key}: ${e.message}`); await service().syncFailed(key, e); });
   }

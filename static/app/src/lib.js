@@ -1,5 +1,5 @@
 import { invoke } from '@forge/bridge';
-import { toZoneInput, fromZoneInput, sameDayIn } from './tz.js';
+import { toZoneInput, fromZoneInput, sameDayIn } from '../../../src/core/tz.js';
 
 // The site's timezone, sent by the server with board and issue data. Undefined = the browser's own.
 let siteZone;

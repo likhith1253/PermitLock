@@ -42,6 +42,10 @@ export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 }, approvers
     async startWork(key) {
       issue(key).status = 'In Progress';
     },
+    async finishWork(key) {
+      issue(key).status = 'Done';
+      return true;
+    },
     async unstartWork(key) {
       issue(key).status = 'To Do';
     },
@@ -52,7 +56,7 @@ export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 }, approvers
       return keys.filter((k) => !hidden.includes(k));
     },
     async findUsers(query) {
-      return [{ id: 'u:priya', name: 'Priya Nair' }, { id: 'u:sam', name: 'Sam Okafor' }].filter((u) => u.name.toLowerCase().includes(String(query).toLowerCase()));
+      return [{ id: 'demo:freya', name: 'Freya Lindqvist' }, { id: 'demo:matteo', name: 'Matteo Russo' }, { id: 'demo:ines', name: 'Inês Carvalho' }].filter((u) => u.name.toLowerCase().includes(String(query).toLowerCase()));
     },
     async isAdmin(user) {
       return !approvers || approvers.includes(user.id);

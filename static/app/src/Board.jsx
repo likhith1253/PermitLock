@@ -294,7 +294,7 @@ function ZoneMap({ data, onPick }) {
             {work.slice(0, 3).map((w, i) => (
               <text key={w.key} x={z.rect.x + 14} y={z.rect.y + 72 + i * 22} className={`zone-work w-${w.status}`} role="button" tabIndex={0}
                 aria-label={`Open ${w.key}`} onClick={() => onPick(w.key)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(w.key))}>
-                {w.status === 'suspended' ? '⛔ ' : w.kind === 'permit' ? '● ' : '○ '}{w.key} {data.hazards[w.hazard]?.label}
+                {w.status === 'suspended' ? '⛔ ' : w.kind === 'permit' ? '● ' : '○ '}{w.signal ? `${w.source}:` : w.key} {data.hazards[w.hazard]?.label}
               </text>
             ))}
             {work.length > 3 && <text x={z.rect.x + 14} y={z.rect.y + 132} className="zone-kind">+{work.length - 3} more</text>}

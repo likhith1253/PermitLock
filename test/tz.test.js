@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toZoneInput, fromZoneInput, sameDayIn } from '../static/app/src/tz.js';
+import { toZoneInput, fromZoneInput, sameDayIn } from '../src/core/tz.js';
 
 test('site timezone: wall time round-trips, including across a DST change', () => {
   // London summer (UTC+1) and winter (UTC+0), Kolkata (UTC+5:30, no DST).

@@ -80,6 +80,8 @@ export function forgeJira() {
     startWork: (key) => transitionWhere(key, (t) => t.to?.statusCategory?.key === 'indeterminate'),
     /** Move to a hold status if the workflow has one; the flag and state field carry it otherwise. */
     /** Send the issue back to a to-do status. */
+    /** Resolve the issue (first transition into a done status). */
+    finishWork: (key) => transitionWhere(key, (t) => t.to?.statusCategory?.key === 'done'),
     unstartWork: (key) => transitionWhere(key, (t) => t.to?.statusCategory?.key === 'new'),
     holdWork: (key) => transitionWhere(key, (t) => /suspend|block|hold|stop/i.test(t.to?.name || t.name)),
     async statusCategory(statusId) {
@@ -199,7 +201,7 @@ export async function learnFields() {
 
 /** For Confluence: every issue PermitLock has a state on, newest first. Read from Jira, the source of truth. */
 export async function sitePermits() {
-  const jql = 'issue.property[permitlock].state is not EMPTY ORDER BY updated DESC';
+  const jql = 'issue.property[permitlock].state is not EMPTY AND statusCategory != Done ORDER BY updated DESC';
   // As the reader, so a Confluence page never shows issues they can't open in Jira.
   const res = await asUser().requestJira(route`/rest/api/3/search/jql?jql=${jql}&maxResults=50&fields=summary,status&properties=permitlock`, { headers: JSON_HEADERS });
   if (!res.ok) throw new Error(`Jira search failed: ${res.status}`);

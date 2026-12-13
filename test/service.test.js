@@ -233,9 +233,14 @@ test('checkZone answers hypothetical questions with reasons', async () => {
 test('demo seed + scripted events pull the right permits', async () => {
   const t = setup();
   const b0 = await t.svc.seedDemo({ withSop: true });
-  assert.equal(b0.items.length, 6);
+  assert.equal(b0.items.length, 11); // ten jobs and one fire-panel signal
   assert.ok(b0.items.every((i) => i.status !== 'suspended'), 'baseline starts clean');
   const find = (b, text) => b.items.find((i) => i.summary.includes(text));
+  assert.equal(find(b0, 'cable-tray').handoverToName, 'Matteo Russo (Night shift electrician)');
+  assert.equal(find(b0, 'CRAH-2').status, 'closed');
+  assert.ok(t.jira.issues.get(find(b0, 'CRAH-2').key).comments.some((c) => c.startsWith('🗂')), 'sign-off record posted');
+  assert.equal(find(b0, 'bund access').verdict, 'BLOCK', 'the bund entry waits on the diesel delivery');
+  assert.ok(b0.items.some((i) => i.signal && i.zoneId === 'LOAD'));
 
   let b = await t.svc.simulate('fire');
   assert.equal(find(b, 'cable-tray').status, 'suspended');
@@ -245,6 +250,14 @@ test('demo seed + scripted events pull the right permits', async () => {
   assert.equal(find(b, 'PDU-A3').status, 'suspended');
   assert.equal(b.zones.find((z) => z.id === 'DH1').state, 'block');
   assert.ok(b.upcoming.length >= 3);
+});
+
+test('demo reset resolves the previous demo tickets in Jira', async () => {
+  const t = setup();
+  const first = await t.svc.seedDemo();
+  const oldKey = first.items.find((i) => !i.signal).key;
+  await t.svc.seedDemo();
+  assert.equal(t.jira.issues.get(oldKey).status, 'Done');
 });
 
 test('demo reset refuses to wipe real work, but reloads over demo data', async () => {
