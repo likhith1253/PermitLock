@@ -42,7 +42,11 @@ export function approve(permit, ctx) {
     permit,
     { at: ctx.now, by: ctx.byName || ctx.by, action: 'APPROVED', note: warnings.length ? `${warnings.length} warning(s) acknowledged` : 'Clear' },
     {
-      status: 'approved',
+      // An approved change to work already under way resumes it; anything else waits for sign-on.
+      status: permit.stillWorking ? 'active' : 'approved',
+      stillWorking: false,
+      ...(permit.wanted || {}),
+      wanted: null,
       approvedBy: ctx.by,
       approvedByName: ctx.byName || ctx.by,
       approvedAt: ctx.now,

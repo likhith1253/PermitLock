@@ -278,19 +278,38 @@ function ZoneMap({ data, onPick }) {
         if (!za || !zb) return null;
         return <line key={a + b} x1={za.x + za.w / 2} y1={za.y + za.h / 2} x2={zb.x + zb.w / 2} y2={zb.y + zb.h / 2} className="adj" />;
       })}
+      <defs>
+        <marker id="dep-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" className="dep-head" /></marker>
+      </defs>
       {data.zones.map((z) => {
         const work = z.work.map((k) => byKey[k]).filter(Boolean);
         return (
-          <g key={z.id} className={`zone z-${z.state}`} onClick={() => work[0] && onPick(work[0].key)}>
+          <g key={z.id} className={`zone z-${z.state}${z.locked ? ' z-locked' : ''}`}>
             <rect x={z.rect.x} y={z.rect.y} width={z.rect.w} height={z.rect.h} rx="10" />
+            {z.locked && <text x={z.rect.x + z.rect.w - 14} y={z.rect.y + 26} textAnchor="end" className="lock-tag">LOCKS ON</text>}
             <text x={z.rect.x + 14} y={z.rect.y + 26} className="zone-name">{z.name}</text>
             <text x={z.rect.x + 14} y={z.rect.y + 44} className="zone-kind">{z.id} · {z.kind}</text>
             {work.slice(0, 3).map((w, i) => (
-              <text key={w.key} x={z.rect.x + 14} y={z.rect.y + 72 + i * 20} className={`zone-work w-${w.status}`}>
+              <text key={w.key} x={z.rect.x + 14} y={z.rect.y + 72 + i * 22} className={`zone-work w-${w.status}`} role="button" tabIndex={0}
+                aria-label={`Open ${w.key}`} onClick={() => onPick(w.key)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(w.key))}>
                 {w.status === 'suspended' ? '⛔ ' : w.kind === 'permit' ? '● ' : '○ '}{w.key} {data.hazards[w.hazard]?.label}
               </text>
             ))}
             {work.length > 3 && <text x={z.rect.x + 14} y={z.rect.y + 132} className="zone-kind">+{work.length - 3} more</text>}
+          </g>
+        );
+      })}
+      {/* Conflicts found through power, cooling or fire-protection links: draw the link itself. */}
+      {data.items.flatMap((i) => i.conflicts.filter((c) => c.relation === 'dependent' && c.otherZoneId !== i.zoneId).map((c) => [i, c])).filter(([i, c], n, all) => all.findIndex(([j, d]) => [j.key, d.otherKey].sort().join() === [i.key, c.otherKey].sort().join()) === n).map(([i, c]) => {
+        const up = c.upstreamKey === i.key;
+        const from = data.zones.find((z) => z.id === (up ? i.zoneId : c.otherZoneId))?.rect;
+        const to = data.zones.find((z) => z.id === (up ? c.otherZoneId : i.zoneId))?.rect;
+        if (!from || !to) return null;
+        const [x1, y1, x2, y2] = [from.x + from.w / 2, from.y + from.h - 20, to.x + to.w / 2, to.y + to.h - 20];
+        return (
+          <g key={i.key + c.otherKey} className={`dep dep-${c.severity}`}>
+            <line x1={x1} y1={y1} x2={x2} y2={y2} markerEnd="url(#dep-arrow)" />
+            <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 8} textAnchor="middle" className="dep-label">{c.edge}: {up ? i.key : c.otherKey} → {up ? c.otherKey : i.key}</text>
           </g>
         );
       })}

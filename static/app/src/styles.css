@@ -28,12 +28,6 @@ button.link { border: 0; background: none; color: var(--blue); padding: 4px 0; }
 .board { padding: 16px 20px 40px; max-width: 1400px; margin: 0 auto; }
 .board-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
 .brand { display: flex; gap: 10px; align-items: center; }
-.pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 2px; animation: pulse 2s infinite; }
-@keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .3 } }
-.stats { display: flex; gap: 8px; flex-wrap: wrap; }
-.stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; display: flex; flex-direction: column; min-width: 92px; }
-.stat strong { font-size: 20px; }
-.stat span { font-size: 11px; color: var(--muted); }
 .stat.danger { border-color: var(--red); background: var(--red-soft); color: var(--red); }
 .stat.warn { border-color: var(--yellow-line); background: var(--yellow-soft); }
 
@@ -54,11 +48,10 @@ button.link { border: 0; background: none; color: var(--blue); padding: 4px 0; }
 .z-idle rect { fill: #f7f8f9; stroke: #c1c7d0; }
 .z-work rect { fill: var(--green-soft); stroke: #4bce97; }
 .z-warn rect { fill: var(--yellow-soft); stroke: var(--yellow-line); }
-.z-block rect { fill: var(--red-soft); stroke: var(--red); stroke-width: 3; animation: blink 1.6s infinite; }
-@keyframes blink { 0%,100% { stroke-opacity: 1 } 50% { stroke-opacity: .35 } }
-.zone-name { font-size: 16px; font-weight: 700; fill: var(--text); }
-.zone-kind { font-size: 12px; fill: var(--muted); }
-.zone-work { font-size: 12.5px; fill: var(--text); }
+.z-block rect { fill: var(--red-soft); stroke: var(--red); stroke-width: 3; }
+.zone-name { font-size: 19px; font-weight: 700; fill: var(--text); }
+.zone-kind { font-size: 15px; fill: var(--muted); }
+.zone-work { font-size: 16px; cursor: pointer; fill: var(--text); }
 .zone-work.w-suspended { fill: var(--red); font-weight: 700; }
 .adj { stroke: #dcdfe4; stroke-width: 2; stroke-dasharray: 4 6; }
 .legend { display: flex; gap: 12px; color: var(--muted); flex-wrap: wrap; }
@@ -74,8 +67,8 @@ button.link { border: 0; background: none; color: var(--blue); padding: 4px 0; }
 
 .timeline { width: 100%; height: auto; display: block; }
 .tick { stroke: #f1f2f4; }
-.tick-label { font-size: 10px; fill: var(--muted); }
-.row-label { font-size: 12px; fill: var(--text); font-weight: 600; }
+.tick-label { font-size: 13px; fill: var(--muted); }
+.row-label { font-size: 14px; fill: var(--text); font-weight: 600; }
 .row-line { stroke: #f1f2f4; }
 .band.b-BLOCK { fill: var(--red); fill-opacity: .16; }
 .band.b-WARN { fill: var(--yellow-line); fill-opacity: .22; }
@@ -87,10 +80,10 @@ button.link { border: 0; background: none; color: var(--blue); padding: 4px 0; }
 .bar.k-permit.s-suspended { fill: var(--red); stroke: var(--red); }
 .bar.k-workorder { fill: var(--purple-soft); stroke: var(--purple); }
 .bar.s-closed, .bar.s-expired, .bar.s-done, .bar.s-cancelled { fill: #f1f2f4; stroke: #c1c7d0; }
-.bar-label { font-size: 10.5px; fill: var(--text); pointer-events: none; font-weight: 600; }
+.bar-label { font-size: 13px; fill: var(--text); pointer-events: none; font-weight: 600; }
 .s-active + title + .bar-label, .s-suspended + title + .bar-label { fill: #fff; }
 .now-line { stroke: var(--text); stroke-width: 1.5; }
-.now-label { font-size: 10px; fill: var(--text); }
+.now-label { font-size: 13px; fill: var(--text); }
 .at-line { stroke: var(--blue); stroke-width: 1.5; stroke-dasharray: 3 3; }
 
 .alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -186,3 +179,11 @@ button.big { padding: 10px 16px; font-size: 15px; font-weight: 700; }
 .needs-you ul { margin: 0; padding-left: 18px; }
 .needs-group.danger h4 { color: var(--red, #c9372c); }
 .summary-line { margin: 6px 0 0; }
+
+.z-locked rect { stroke: #b65c02; stroke-width: 4; stroke-dasharray: 10 6; }
+.lock-tag { font-size: 14px; font-weight: 700; fill: #b65c02; letter-spacing: .05em; }
+.zone-work:focus { outline: none; text-decoration: underline; font-weight: 700; }
+.dep line { stroke: var(--red, #c9372c); stroke-width: 4; stroke-dasharray: 2 0; }
+.dep-WARN line { stroke: #b65c02; stroke-dasharray: 8 6; }
+.dep-head { fill: var(--red, #c9372c); }
+.dep-label { font-size: 15px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: #fff; stroke-width: 4px; }

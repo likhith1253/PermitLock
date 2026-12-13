@@ -7,14 +7,16 @@ const SEVERITY_RANK = { CLEAR: 0, WARN: 1, BLOCK: 2 };
 export const ms = (iso) => new Date(iso).getTime();
 
 // Applied locks stay a hazard until someone removes them, whatever the booked window said.
-export const endOf = (a) => (a.locks === 'applied' ? Infinity : ms(a.end));
+// Applied locks outlast the planned window: once the window has passed with locks still on, the
+// hazard has no known end. Inside the window it ends when planned, like any other job.
+export const endOf = (a, now) => (a.locks === 'applied' && now && ms(now) >= ms(a.end) ? Infinity : ms(a.end));
 
-export function overlaps(a, b) {
-  return ms(a.start) < endOf(b) && ms(b.start) < endOf(a);
+export function overlaps(a, b, now) {
+  return ms(a.start) < endOf(b, now) && ms(b.start) < endOf(a, now);
 }
 
-export function overlapWindow(a, b) {
-  const end = Math.min(endOf(a), endOf(b));
+export function overlapWindow(a, b, now) {
+  const end = Math.min(endOf(a, now), endOf(b, now));
   return {
     start: new Date(Math.max(ms(a.start), ms(b.start))).toISOString(),
     end: Number.isFinite(end) ? new Date(end).toISOString() : null,
@@ -50,7 +52,7 @@ export const PERSISTS = ['ELECTRICAL_LOTO', 'FIRE_SUPPRESSION_IMPAIRMENT', 'COOL
 
 /** Is this record a live hazard other work must respect? Ready (approved) permits count. */
 export function isLiveHazard(act) {
-  if (act.locks === 'applied') return true;
+  if (act.locks === 'applied' || act.stillWorking) return true;
   if (act.kind === 'workorder') return act.status === 'scheduled';
   return act.status === 'approved' || act.status === 'active';
 }
@@ -68,21 +70,23 @@ export function evaluate(target, others, site, now, { rules = RULES, soft = [] }
   // cannot endanger work that is still running.
   if (now) target = { ...target, start: new Date(Math.max(ms(target.start), ms(now))).toISOString() };
   const conflicts = [];
-  if (ms(target.end) <= ms(target.start)) return { verdict: 'CLEAR', conflicts };
+  if (endOf(target, now) <= ms(target.start)) return { verdict: 'CLEAR', conflicts };
   // soft: records counted only for planning (e.g. requested permits when suggesting a window).
   for (const other of [...others, ...soft]) {
-    if (other.key === target.key || !(isLiveHazard(other) || soft.includes(other)) || !overlaps(target, other)) continue;
+    if (other.key === target.key || !(isLiveHazard(other) || soft.includes(other)) || !overlaps(target, other, now)) continue;
     const zoneRel = zoneRelation(site, target.zoneId, other.zoneId);
     for (const rule of rulesFor(target.hazard, other.hazard, rules)) {
       let relation = zoneRel;
+      let upstreamKey = null;
       if (rule.scope === 'DEPENDENT') {
         // Direction matters: the rule's "a" side must be upstream of the "b" side.
         const pairs = rule.a === rule.b ? [[target, other], [other, target]] : rule.a === target.hazard ? [[target, other]] : [[other, target]];
-        const hit = pairs.some(([up, down]) => {
+        const hit = pairs.find(([up, down]) => {
           const reach = downstream(site, nodeOf(up), rule.edge);
           return reach.has(down.equipmentId) || reach.has(down.zoneId);
         });
         if (!hit) continue;
+        upstreamKey = hit[0].key;
         relation = 'dependent';
       } else if (RELATION_RANK[zoneRel] > SCOPE_RANK[rule.scope]) continue;
       conflicts.push({
@@ -94,16 +98,25 @@ export function evaluate(target, others, site, now, { rules = RULES, soft = [] }
         otherEquipmentId: other.equipmentId || null,
         relation,
         edge: rule.edge || null,
+        upstreamKey,
         ruleId: rule.id,
         severity: rule.severity,
         reason: rule.reason,
         ref: rule.ref,
-        window: overlapWindow(target, other),
+        window: overlapWindow(target, other, now),
       });
     }
   }
   conflicts.sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity] || ms(x.window.start) - ms(y.window.start));
-  return { verdict: worst(conflicts.map((c) => c.severity)), conflicts };
+  // One entry per other job: the worst rule leads, the rest are listed under it.
+  const byOther = new Map();
+  for (const c of conflicts) {
+    const first = byOther.get(c.otherKey);
+    if (first) first.also.push({ ruleId: c.ruleId, severity: c.severity, reason: c.reason, ref: c.ref });
+    else byOther.set(c.otherKey, { ...c, also: [] });
+  }
+  const merged = [...byOther.values()];
+  return { verdict: worst(merged.map((c) => c.severity)), conflicts: merged };
 }
 
 export function worst(severities) {
@@ -123,5 +136,6 @@ export function validateActivity(input, site) {
   }
   if (Number.isNaN(ms(input.start)) || Number.isNaN(ms(input.end))) errors.push('start and end must be valid dates');
   else if (ms(input.end) <= ms(input.start)) errors.push('end must be after start');
+  else if (ms(input.end) - ms(input.start) > 14 * 24 * 3600_000) errors.push('a window can be at most 14 days; split longer work');
   return errors;
 }

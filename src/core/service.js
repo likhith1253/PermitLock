@@ -304,8 +304,12 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
         // A changed permit is a new permit: the old approval covered different work. Lock state
         // stays: if locks are on, they are still on.
         if (existing.suspension?.stopConfirmed === false) throw new ServiceError('STOP_UNCONFIRMED', 'Confirm the stop-work order before changing this permit.');
+        // Work that is signed on keeps going under the old approval while the change waits, so it
+        // stays a live hazard over both windows and goes straight back to signed on when approved.
+        const working = existing.status === 'active' || !!existing.stillWorking;
         rec = { ...rec, status: 'requested', approvedBy: null, approvedAt: null, acknowledged: [], notified: [], suspension: null, windowOpen: false, overrun: false,
-          audit: [...existing.audit, { at: now, by: name, action: 'RESCHEDULED', note: 'Details changed; re-approval required' }] };
+          ...(working ? { stillWorking: true, start: iso(Math.min(ms(existing.start), ms(fields.start))), end: iso(Math.max(ms(existing.end), ms(fields.end))), wanted: { start: fields.start, end: fields.end } } : {}),
+          audit: [...existing.audit, { at: now, by: name, action: working ? 'CHANGE_REQUESTED' : 'RESCHEDULED', note: working ? 'Work continues; change needs approval' : 'Details changed; re-approval required' }] };
       } else if (moved) {
         rec = { ...rec, audit: [...existing.audit, { at: now, by: name, action: 'UPDATED', note: 'Details changed' }] };
       }
@@ -390,7 +394,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       const ev = evaluate(t, acts, s, now, { rules, soft });
       const blocks = ev.conflicts.filter((c) => c.severity === 'BLOCK');
       if (!blocks.length) return redact({ advisory: true, start: t.start, end: t.end, verdict: ev.verdict, warnings: ev.conflicts }, user);
-      const ends = blocks.map((c) => endOf(all.find((a) => a.key === c.otherKey)));
+      const ends = blocks.map((c) => endOf(all.find((a) => a.key === c.otherKey), now));
       const later = ends.filter((e) => Number.isFinite(e) && e > at);
       if (!later.length) {
         return redact({ advisory: true, start: null, reason: 'Blocked until locks are removed', blockedBy: blocks.map((c) => ({ otherKey: c.otherKey, otherSummary: c.otherSummary })) }, user);
@@ -453,8 +457,9 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   /** Jira status moved to "in progress": only a signed-on permit may be there; anything else goes back. */
   async function guardStart(key) {
     const rec = await read(key);
-    if (rec?.kind !== 'permit' || rec.status === 'active') return false;
-    await jira.unstartWork?.(key);
+    if (rec?.kind !== 'permit' || rec.status === 'active' || rec.stillWorking) return false;
+    // Comment only when Jira actually moved it, or every edit of a stuck issue would add another.
+    if ((await jira.unstartWork?.(key)) === false) return false;
     await jira.comment(key, `PermitLock moved this back: work cannot start until the permit holder signs on in the PermitLock panel (permit is ${stateOf(rec)}).`);
     return true;
   }
@@ -540,11 +545,14 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       return { key, status: 'cleared' };
     }
     // Open-ended until cleared: each report extends it; a source that goes quiet lapses after a day.
-    const end = input.end ? iso(input.end) : iso(ms(now) + 24 * H);
+    const start = existing?.start || (input.start ? input.start : now);
+    if (Number.isNaN(ms(start)) || (input.end && Number.isNaN(ms(input.end)))) throw new ServiceError('INVALID', 'start and end must be ISO 8601 dates.');
+    const end = input.end ? iso(input.end) : iso(Math.max(ms(start), ms(now)) + 24 * H);
+    if (ms(end) <= ms(start)) throw new ServiceError('INVALID', 'end must be after start.');
     const rec = {
       ...(existing || { key, kind: 'workorder', status: 'scheduled', signal: true, source, requestedBy: source, requestedByName: source, acknowledged: [], notified: [], suspension: null, createdAt: now, audit: [{ at: now, by: source, action: 'SIGNALLED', note: '' }] }),
       hazard, zoneId, equipmentId: equip ? equip.id : null,
-      start: existing?.start || (input.start ? iso(input.start) : now), end,
+      start: iso(start), end,
       summary: String(input.summary || `${HAZARDS[hazard].label} reported by ${source}`).slice(0, 200),
     };
     await save(rec, existing ? existing.rev || 0 : undefined);
@@ -580,24 +588,24 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     const visible = acts.filter((a) => ms(a.end) > ms(now) - 24 * H || !TERMINAL.includes(a.status));
     const items = visible.map((a) => describe(a, acts, s, now, rules));
     const zones = s.zones.map((z) => {
-      const here = items.filter((a) => a.zoneId === z.id && ms(a.start) <= t && t < ms(a.end) && !TERMINAL.includes(a.status));
-      const hits = items.flatMap((a) => (a.zoneId === z.id ? a.conflicts : [])).filter((c) => ms(c.window.start) <= t && t < ms(c.window.end));
+      const here = items.filter((a) => a.zoneId === z.id && ms(a.start) <= t && (t < ms(a.end) || a.locks === 'applied') && !TERMINAL.includes(a.status));
+      const hits = items.flatMap((a) => (a.zoneId === z.id ? a.conflicts : [])).filter((c) => ms(c.window.start) <= t && (c.window.end === null || t < ms(c.window.end)));
       const suspended = here.some((a) => a.status === 'suspended');
       const state = hits.some((c) => c.severity === 'BLOCK') || suspended ? 'block' : hits.length ? 'warn' : here.length ? 'work' : 'idle';
-      return { ...z, state, work: here.map((a) => a.key) };
+      return { ...z, state, work: here.map((a) => a.key), locked: here.some((a) => a.locks === 'applied') };
     });
     const seen = new Set();
     const upcoming = [];
     for (const a of items) {
       for (const c of a.conflicts) {
         const pair = [a.key, c.otherKey].sort().join('|') + c.ruleId;
-        if (seen.has(pair) || ms(c.window.end) <= ms(now)) continue;
+        if (seen.has(pair) || (c.window.end !== null && ms(c.window.end) <= ms(now))) continue;
         seen.add(pair);
         upcoming.push({ ...c, key: a.key, summary: a.summary });
       }
     }
     upcoming.sort((x, y) => ms(x.window.start) - ms(y.window.start));
-    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: (await ruleSet()).rules, items, zones, upcoming, alerts: await alerts(), syncError: await store.get('syncError'), timezone: (await settings()).timezone }, user);
+    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: (await ruleSet()).rules, items, zones, upcoming, alerts: await alerts(), syncError: await store.get('syncError'), timezone: (await settings()).timezone, me: user?.id || null }, user);
   }
 
   /** Create the demo scenario as real issues. Only over an empty store or earlier demo data. */

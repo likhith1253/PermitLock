@@ -138,12 +138,74 @@ test('SOP revised after approval suspends the permit', async () => {
   assert.match(rec.suspension.reason, /v3 → v4/);
 });
 
-test('editing an approved permit sends it back for approval', async () => {
+test('editing a ready (not signed on) permit sends it back for approval', async () => {
   const t = setup();
-  const key = await activeHotWork(t);
-  const v = await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH2', start: t.at(0), end: t.at(5) }, ravi);
+  const key = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: t.at(1), end: t.at(5) }, ravi);
+  await t.svc.approve(key, priya);
+  const v = await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH2', start: t.at(1), end: t.at(5) }, ravi);
   assert.equal(v.activity.status, 'requested');
   assert.equal(v.activity.audit.at(-1).action, 'RESCHEDULED');
+});
+
+test('EXTEND: work running late stays a live hazard until the extension is decided', async () => {
+  const t = setup();
+  const key = await activeHotWork(t); // DH1, until +5h
+  const v = await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: t.at(-0.5), end: t.at(7) }, ravi);
+  assert.equal(v.activity.status, 'requested');
+  assert.equal(v.activity.audit.at(-1).action, 'CHANGE_REQUESTED');
+  // Other work is still checked against the welding, including the extra two hours.
+  const c = await t.svc.checkZone({ zoneId: 'DH1', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', start: t.at(6), end: t.at(6.5) }, priya);
+  assert.equal(c.verdict, 'BLOCK');
+  assert.equal(await t.svc.guardStart(key), false); // Jira is not bounced back to To Do
+  const ok = await t.svc.approve(key, priya);
+  assert.equal(ok.activity.status, 'active');
+  assert.equal(ok.activity.end, t.at(7));
+});
+
+test('LOCKS: a lock inside its window does not reach days ahead; past its window it does', async () => {
+  const t = setup();
+  const key = await t.jira.createIssue({ summary: 'isolate PDU-A3' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'DH1', equipmentId: 'PDU-A3', start: t.at(-0.5), end: t.at(4) }, ravi);
+  await t.svc.approve(key, priya);
+  await t.svc.signOn(key, ravi);
+  await t.svc.applyLocks(key, ravi, 'LOTO on PDU-A3');
+  // A generator test two days out does not touch a 4-hour isolation.
+  const g = await t.svc.checkZone({ zoneId: 'GEN', hazard: 'GENERATOR_TEST', start: t.at(48), end: t.at(50) }, priya);
+  assert.equal(g.conflicts.filter((c) => c.otherKey === key).length, 0);
+  // Overrun with locks still on: the room is not shown as idle, and the hazard reaches ahead.
+  t.advance(6);
+  await t.svc.monitor();
+  const b = await t.svc.board(undefined, priya);
+  const dh1 = b.zones.find((z) => z.id === 'DH1');
+  assert.notEqual(dh1.state, 'idle');
+  assert.equal(dh1.locked, true);
+  const e = await t.svc.checkZone({ zoneId: 'DH1', hazard: 'ENERGISATION', start: t.at(30), end: t.at(31) }, priya);
+  assert.equal(e.verdict, 'BLOCK');
+});
+
+test('CONFLICTS: one entry per pair, worst rule first, others listed under it', async () => {
+  const t = setup();
+  const key = await t.jira.createIssue({ summary: 'isolate' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'DH1', equipmentId: 'PDU-A3', start: t.at(1), end: t.at(4) }, ravi);
+  const gen = await t.jira.createIssue({ summary: 'generator test' });
+  await t.svc.register(gen, { kind: 'workorder', hazard: 'GENERATOR_TEST', zoneId: 'GEN', equipmentId: 'GEN-1', start: t.at(2), end: t.at(3) }, fire);
+  const p = (await t.svc.getIssue(key, priya)).activity;
+  const c = p.conflicts.find((x) => x.otherKey === gen);
+  assert.equal(c.severity, 'BLOCK');
+  assert.ok(c.also.some((x) => x.ruleId === 'R10'));
+  const b = await t.svc.board(undefined, priya);
+  for (const a of b.items) assert.equal(new Set(a.conflicts.map((c) => c.otherKey)).size, a.conflicts.length);
+});
+
+test('SIGNAL and windows: bad dates and over-long windows are refused', async () => {
+  const t = setup();
+  await assert.rejects(t.svc.signal({ source: 'Fire panel', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', target: 'DH1', start: 'soon' }), /ISO 8601/);
+  const r = await t.svc.signal({ source: 'Fire panel', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', target: 'DH1', start: t.at(40) });
+  const rec = await t.svc.read(r.key);
+  assert.ok(Date.parse(rec.end) > Date.parse(rec.start));
+  const key = await t.jira.createIssue({ summary: 'long' });
+  await assert.rejects(t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: t.at(1), end: t.at(400 * 24) }, ravi), /14 days/);
 });
 
 test('monitor result does not depend on record order', () => {

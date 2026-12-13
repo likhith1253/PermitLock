@@ -42,6 +42,7 @@ export function ConflictCard({ c, now, ack, onAck }) {
           {relationText(c.relation, c)} · overlap {windowText(c.window, now)} · <span className="ref">{c.ref}</span>
           {c.pending && ' · not approved yet'}
         </div>
+        {c.also?.length > 0 && <div className="muted small">Also: {c.also.map((x) => `${x.ruleId} (${x.severity.toLowerCase()}) ${x.reason}`).join('; ')}</div>}
         {onAck && c.severity === 'WARN' && (
           <label className="ack">
             <input type="checkbox" checked={ack} onChange={(e) => onAck(e.target.checked)} /> I've put controls in place for this
@@ -223,6 +224,12 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
             {a.suspension?.escalations > 0 && <strong> Escalated {a.suspension.escalations}×.</strong>}
           </div>
           {stopPending && <button className="primary big" disabled={busy} onClick={() => act('confirmStop')}>Stopped and made safe</button>}
+        </div>
+      )}
+      {a.stillWorking && a.status === 'requested' && (
+        <div className="banner lock">
+          <div className="banner-title">Change waiting for approval, work continues</div>
+          <div className="small">The crew stays signed on under the current approval. PermitLock counts the job as live from {when(a.start, now)} to {when(a.end, now)} until the change{a.wanted ? ` (new window ${windowText(a.wanted, now)})` : ''} is approved.</div>
         </div>
       )}
       {locked && (
