@@ -1,0 +1,103 @@
+import Resolver from '@forge/resolver';
+import { createService, ServiceError } from './core/service.js';
+import { HAZARDS } from './core/catalog.js';
+import { forgeStore } from './forge/store.js';
+import { forgeJira } from './forge/jira.js';
+
+const service = () => createService({ store: forgeStore, jira: forgeJira(forgeStore) });
+const userOf = (context) => ({ id: context.accountId });
+
+// Resolver errors become { error } so the UI can show the real reason.
+const safe = (fn) => async (req) => {
+  try {
+    return await fn(req);
+  } catch (e) {
+    if (e instanceof ServiceError) return { error: e.message, code: e.code };
+    console.error(e);
+    return { error: 'Something went wrong. Check the app logs.', code: 'INTERNAL' };
+  }
+};
+
+const resolver = new Resolver();
+resolver.define('getBoard', safe(({ payload }) => service().board(payload?.at)));
+resolver.define('getIssue', safe(({ payload, context }) => service().getIssue(payload?.key || context.extension?.issue?.key)));
+resolver.define('register', safe(({ payload, context }) => service().register(payload.key || context.extension?.issue?.key, payload.input, userOf(context))));
+resolver.define('approve', safe(({ payload, context }) => service().approve(payload.key, userOf(context), payload.acknowledge || [])));
+resolver.define('close', safe(({ payload, context }) => service().close(payload.key, userOf(context), payload.note)));
+resolver.define('cancel', safe(({ payload, context }) => service().cancel(payload.key, userOf(context), payload.note)));
+resolver.define('checkZone', safe(({ payload }) => service().checkZone(payload)));
+resolver.define('seedDemo', safe(() => service().seedDemo()));
+resolver.define('simulate', safe(({ payload }) => service().simulate(payload.event)));
+resolver.define('getSettings', safe(async () => (await forgeStore.get('config')) || {}));
+resolver.define('saveSettings', safe(async ({ payload }) => {
+  const config = { projectKey: (payload.projectKey || '').trim().toUpperCase() || null };
+  await forgeStore.set('config', config);
+  return config;
+}));
+export const handler = resolver.getDefinitions();
+
+// Continuous monitoring: every issue change and every five minutes.
+export async function onIssueEvent(event) {
+  const key = event?.issue?.key;
+  if (key && event.eventType === 'avi:jira:deleted:issue') {
+    await forgeStore.del(`act:${key}`);
+  } else if (key && event?.issue?.fields?.status?.statusCategory?.key === 'done') {
+    const rec = await forgeStore.get(`act:${key}`);
+    if (rec?.kind === 'workorder' && rec.status === 'scheduled') {
+      await service().close(key, { id: 'jira', name: 'Jira (issue resolved)' }, 'Issue resolved in Jira').catch((e) => console.warn(e.message));
+    }
+  }
+  await service().monitor();
+}
+
+export async function onSchedule() {
+  const events = await service().monitor();
+  if (events.length) console.log(`PermitLock monitor: ${events.length} event(s)`);
+}
+
+// Rovo agent / MCP actions. All read-only, all backed by the same service.
+const asText = (obj) => JSON.stringify(obj, null, 1);
+const pick = (c) => ({ issue: c.otherKey, summary: c.otherSummary, severity: c.severity, relation: c.relation, reason: c.reason, standard: c.ref, overlap: c.window });
+
+export async function actionCheckZone(payload) {
+  try {
+    const r = await service().checkZone({ zoneId: String(payload.zone || '').toUpperCase(), hazard: String(payload.hazard || '').toUpperCase(), start: payload.start, end: payload.end });
+    return asText({ verdict: r.verdict, zone: r.zone, hazard: r.hazardLabel, window: { start: r.start, end: r.end }, conflicts: r.conflicts.map(pick), otherWorkInZone: r.otherWorkInZone });
+  } catch (e) {
+    return asText({ error: e.message, hint: 'Use list-site-model to see valid zone ids and hazard types.' });
+  }
+}
+
+export async function actionPermitStatus(payload) {
+  const key = String(payload.issueKey || '').toUpperCase();
+  const { registered, activity: a } = await service().getIssue(key);
+  if (!registered) return asText({ error: `${key} is not registered with PermitLock.` });
+  return asText({
+    key: a.key, summary: a.summary, kind: a.kind, status: a.status, hazard: a.hazardLabel, zone: a.zoneName, window: { start: a.start, end: a.end },
+    verdict: a.verdict, conflicts: a.conflicts.map(pick), suspension: a.suspension && { reason: a.suspension.reason, at: a.suspension.at },
+    requestedBy: a.requestedByName, approvedBy: a.approvedByName || null, causedSuspensionOf: a.causedSuspensionOf,
+  });
+}
+
+export async function actionListAlerts(payload) {
+  const limit = Math.min(Number(payload.limit) || 10, 30);
+  const alerts = await service().alerts(limit);
+  return asText(alerts.map((a) => ({ at: a.at, type: a.type, severity: a.severity, issue: a.key, summary: a.summary, message: a.message, causedBy: a.causedBy || [] })));
+}
+
+export async function actionUpcomingConflicts(payload) {
+  const hours = Math.min(Number(payload.hours) || 72, 24 * 14);
+  const b = await service().board();
+  const limit = Date.parse(b.now) + hours * 3600_000;
+  return asText(b.upcoming.filter((c) => Date.parse(c.window.start) < limit).map((c) => ({ issue: c.key, summary: c.summary, ...pick(c) })));
+}
+
+export async function actionSiteModel() {
+  const s = await service().site();
+  return asText({
+    site: s.name,
+    zones: s.zones.map((z) => ({ id: z.id, name: z.name, kind: z.kind })),
+    adjacency: s.adjacency,
+    hazards: Object.entries(HAZARDS).map(([id, h]) => ({ id, label: h.label, examples: h.hint })),
+  });
+}

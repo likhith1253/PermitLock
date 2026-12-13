@@ -1,0 +1,18 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { view } from '@forge/bridge';
+import Board from './Board.jsx';
+import Panel from './Panel.jsx';
+import './styles.css';
+
+function App() {
+  const [ctx, setCtx] = useState(null);
+  useEffect(() => {
+    view.getContext().then(setCtx);
+  }, []);
+  if (!ctx) return <div className="loading">Loading PermitLock…</div>;
+  if (ctx.moduleKey === 'permitlock-panel') return <Panel issueKey={ctx.extension.issue.key} embedded />;
+  return <Board />;
+}
+
+createRoot(document.getElementById('root')).render(<App />);

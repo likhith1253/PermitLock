@@ -3,3 +3,4 @@ static/app/build/
 static/app/dist/
 .env
 *.log
+static/app/demo-dist/
