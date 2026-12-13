@@ -548,3 +548,11 @@ test('PACK: the permit record shows site time, not raw UTC', async () => {
   assert.ok(!/\d{4}-\d\d-\d\dT/.test(pack), pack);
   assert.ok(pack.includes('Europe/London'));
 });
+
+test('SYNC: a later success clears the board warning for the same thing', async () => {
+  const t = setup();
+  await t.svc.syncFailed('building signal', new Error('rejected: missing or wrong x-permitlock-secret header'));
+  assert.ok((await t.svc.board(undefined, priya)).syncError);
+  await t.svc.signal({ source: 'Fire panel', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', target: 'DH1' });
+  assert.equal((await t.svc.board(undefined, priya)).syncError, undefined);
+});

@@ -23,6 +23,7 @@ const handlers = {
   // The demo plays the people on site: the current holder offers, the named person accepts.
   handover: async (p) => { const r = await svc.read(p.key); return svc.handover(p.key, { id: r.signedOnBy, name: r.signedOnByName }, p); },
   acceptHandover: async (p) => { const r = await svc.read(p.key); return svc.acceptHandover(p.key, { id: r.handoverTo, name: r.handoverToName }); },
+  dismissSyncError: () => svc.dismissSyncError(you).then(() => ({ ok: true })),
   confirmStop: (p) => svc.confirmStop(p.key, you, p.note),
   nextSafeWindow: (p) => svc.nextSafeWindow(p),
   checkZone: (p) => svc.checkZone(p),

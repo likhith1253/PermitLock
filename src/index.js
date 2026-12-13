@@ -45,6 +45,7 @@ resolver.define('acceptHandover', safe(({ payload, context }) => service().accep
 resolver.define('confirmStop', safe(({ payload, context }) => service().confirmStop(payload.key, userOf(context), payload.note)));
 resolver.define('nextSafeWindow', safe(({ payload, context }) => service().nextSafeWindow(payload, userOf(context))));
 resolver.define('checkZone', safe(({ payload, context }) => service().checkZone(payload, userOf(context))));
+resolver.define('dismissSyncError', safe(async ({ context }) => { await service().dismissSyncError(userOf(context)); return { ok: true }; }));
 resolver.define('adminView', safe(async ({ context }) => ({ ...(await service().adminView(userOf(context))), signals: await signalInfo() })));
 resolver.define('rotateSignalSecret', safe(async ({ context }) => {
   await service().adminView(userOf(context)); // admin check

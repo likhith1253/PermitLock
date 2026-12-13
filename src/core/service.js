@@ -107,6 +107,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   async function mirror(rec) {
     try {
       await jira.syncState?.(rec.key, stateOf(rec), rec);
+      await syncOk(rec.key);
     } catch (e) {
       console.warn(`state sync ${rec.key}: ${e.message}`);
       await syncFailed(rec.key, e);
@@ -114,6 +115,11 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   }
 
   // Kept so the board can show it: site admins may not see Forge logs.
+  // A later success on the same thing clears the warning, so the board never shows a stale problem.
+  const syncOk = async (key) => {
+    const last = await store.get('syncError');
+    if (last?.key === key) await store.del('syncError');
+  };
   const syncFailed = (key, e) => store.set('syncError', { key, message: String(e.message).slice(0, 300), at: clock() }).catch(() => {});
 
   async function userName(accountId) {
@@ -469,6 +475,11 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return true;
   }
 
+  async function dismissSyncError(user) {
+    await requireAdmin(user);
+    await store.del('syncError');
+  }
+
   /** Admin page: settings and the rule set with its history. */
   async function adminView(user) {
     await requireAdmin(user);
@@ -561,6 +572,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       summary: String(input.summary || `${HAZARDS[hazard].label} reported by ${source}`).slice(0, 200),
     };
     await save(rec, existing ? existing.rev || 0 : undefined);
+    await syncOk('building signal');
     await monitor();
     return { key, status: existing ? 'updated' : 'active' };
   }
@@ -665,5 +677,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     await Promise.all((await activities()).filter((r) => !r.signal).map(mirror));
   }
 
-  return { resyncStates, signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, handover, acceptHandover, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  return { dismissSyncError, resyncStates, signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, handover, acceptHandover, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }

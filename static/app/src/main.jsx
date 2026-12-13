@@ -10,7 +10,13 @@ import './styles.css';
 function App() {
   const [ctx, setCtx] = useState(null);
   useEffect(() => {
-    view.getContext().then(setCtx);
+    // Pull in Jira's design tokens and follow its light/dark theme. The local demo has neither.
+    view.theme?.enable?.().catch(() => {});
+    view.getContext().then((c) => {
+      // Embedded views sit on Jira's own surface; only the full-page board paints its own background.
+      if (c?.moduleKey !== 'permitlock-board') document.body.classList.add('embedded');
+      setCtx(c);
+    });
   }, []);
   if (!ctx) return <div className="loading">Loading PermitLock…</div>;
   if (ctx.moduleKey === 'permitlock-panel' || ctx.moduleKey === 'permitlock-context') return <Panel issueKey={ctx.extension.issue.key} embedded />;
