@@ -130,12 +130,46 @@ export async function actionUpcomingConflicts(payload, context) {
   return asText(b.upcoming.filter((c) => Date.parse(c.window.start) < limit).map((c) => ({ issue: c.key, summary: c.summary, ...pick(c) })));
 }
 
+export async function actionSafeWindow(payload, context) {
+  try {
+    const key = payload.issueKey ? String(payload.issueKey).toUpperCase() : null;
+    const start = payload.from || new Date().toISOString();
+    const hours = Math.min(Math.max(Number(payload.durationHours) || 4, 0.5), 72);
+    const r = await service().nextSafeWindow(
+      key ? { key } : { hazard: String(payload.hazard || '').toUpperCase(), zoneId: String(payload.zone || '').toUpperCase(), equipmentId: payload.equipment ? String(payload.equipment).toUpperCase() : null, start, end: new Date(Date.parse(start) + hours * 3600_000).toISOString() },
+      caller(payload, context),
+    );
+    return asText({ advisory: 'Suggestion only; the permit is checked again at approval and sign-on.', ...r, warnings: (r.warnings || []).map(pick) });
+  } catch (e) {
+    return asText({ error: e.message, hint: 'Give issueKey, or zone + hazard (see list-site-model).' });
+  }
+}
+
+// Files a permit REQUEST on an existing issue as the caller. It cannot approve: a person must.
+export async function actionRequestPermit(payload, context) {
+  const user = caller(payload, context);
+  if (!user.id) return asText({ error: 'No signed-in user; PermitLock will not file a request anonymously.' });
+  try {
+    const key = String(payload.issueKey || '').toUpperCase();
+    const r = await service().register(key, {
+      kind: 'permit', hazard: String(payload.hazard || '').toUpperCase(), zoneId: String(payload.zone || '').toUpperCase(),
+      equipmentId: payload.equipment ? String(payload.equipment).toUpperCase() : null, start: payload.start, end: payload.end,
+    }, user);
+    const a = r.activity;
+    return asText({ filed: true, key: a.key, status: a.status, verdict: a.verdict, conflicts: a.conflicts.map(pick), next: 'A safety authority must approve it in the PermitLock panel on the issue.' });
+  } catch (e) {
+    return asText({ error: e.message });
+  }
+}
+
 export async function actionSiteModel() {
   const s = await service().site();
   return asText({
     site: s.name,
     zones: s.zones.map((z) => ({ id: z.id, name: z.name, kind: z.kind })),
     adjacency: s.adjacency,
+    equipment: (s.equipment || []).map((e) => ({ id: e.id, name: e.name, zone: e.zoneId })),
+    connections: (s.edges || []).map((e) => `${e.from} ${e.type} ${e.to}`),
     hazards: Object.entries(HAZARDS).map(([id, h]) => ({ id, label: h.label, examples: h.hint })),
   });
 }
