@@ -39,7 +39,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   // Everything one evaluation needs, read once.
   const snapshot = async () => {
     const [acts, s, rs] = await Promise.all([activities(), site(), ruleSet()]);
-    return { acts, s, rules: rs.rules };
+    return { acts, s, rules: rs.rules.filter((r) => r.severity !== 'OFF') };
   };
   // Live records sit under act:, finished ones move to arch: so monitor runs stay small.
   const activities = async () => (await store.list('act:')).map((e) => e.value);
@@ -426,6 +426,62 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return true;
   }
 
+  /** Admin page: settings and the rule set with its history. */
+  async function adminView(user) {
+    await requireAdmin(user);
+    return { settings: await settings(), rules: await ruleSet(), hazards: HAZARDS };
+  }
+
+  async function findUsers(query, user) {
+    await requireAdmin(user);
+    return String(query || '').trim().length < 2 ? [] : jira.findUsers(query);
+  }
+
+  async function saveSettings(input, user) {
+    await requireAdmin(user);
+    const next = { ...(await settings()) };
+    if ('timezone' in input) {
+      try {
+        new Intl.DateTimeFormat('en-GB', { timeZone: input.timezone });
+      } catch {
+        throw new ServiceError('INVALID', `Unknown timezone: ${input.timezone}`);
+      }
+      next.timezone = input.timezone;
+    }
+    if ('escalationMinutes' in input) {
+      const m = Number(input.escalationMinutes);
+      if (!Number.isInteger(m) || m < 5 || m > 240) throw new ServiceError('INVALID', 'Escalation must be 5 to 240 minutes.');
+      next.escalationMinutes = m;
+    }
+    if ('shiftLead' in input) {
+      next.shiftLead = input.shiftLead || null;
+      next.shiftLeadName = input.shiftLead ? input.shiftLeadName || (await userName(input.shiftLead)) : null;
+    }
+    await store.set('settings', next);
+    return adminView(user);
+  }
+
+  /** Change rule severities. Every change is a new version with who, when and why; live work is re-checked at once. */
+  async function saveRules({ changes = {}, note = '' }, user) {
+    await requireAdmin(user);
+    if (!note.trim()) throw new ServiceError('INVALID', 'Say why the rules are changing; it goes in the rule history.');
+    const rs = await ruleSet();
+    const diff = [];
+    const rules = rs.rules.map((r) => {
+      const sev = changes[r.id];
+      if (!sev || sev === r.severity) return r;
+      if (!['BLOCK', 'WARN', 'OFF'].includes(sev)) throw new ServiceError('INVALID', `Bad severity for ${r.id}: ${sev}`);
+      diff.push({ id: r.id, from: r.severity, to: sev });
+      return { ...r, severity: sev };
+    });
+    if (!diff.length) throw new ServiceError('INVALID', 'Nothing changed.');
+    const version = rs.version + 1;
+    const by = user.name || (await userName(user.id));
+    await store.set('rules', { version, rules, history: [...rs.history, { version, at: clock(), by, note: note.trim(), diff }] });
+    await monitor();
+    return adminView(user);
+  }
+
   /** Hypothetical check: "is zone X safe for hazard Y between A and B?" */
   async function checkZone({ zoneId, hazard, start, end }, user) {
     const s = await site();
@@ -471,7 +527,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       }
     }
     upcoming.sort((x, y) => ms(x.window.start) - ms(y.window.start));
-    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: RULES, items, zones, upcoming, alerts: await alerts(), syncError: await store.get('syncError') }, user);
+    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: (await ruleSet()).rules, items, zones, upcoming, alerts: await alerts(), syncError: await store.get('syncError') }, user);
   }
 
   /** Create the demo scenario as real issues. Only over an empty store or earlier demo data. */
@@ -520,5 +576,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return board(undefined, user);
   }
 
-  return { syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  return { adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }

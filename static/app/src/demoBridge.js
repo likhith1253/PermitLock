@@ -23,6 +23,10 @@ const handlers = {
   confirmStop: (p) => svc.confirmStop(p.key, you, p.note),
   nextSafeWindow: (p) => svc.nextSafeWindow(p),
   checkZone: (p) => svc.checkZone(p),
+  adminView: () => svc.adminView(you),
+  findUsers: (p) => svc.findUsers(p.query, you),
+  saveSettings: (p) => svc.saveSettings(p, you),
+  saveRules: (p) => svc.saveRules(p, you),
   seedDemo: () => svc.seedDemo({ withSop: true }),
   simulate: (p) => svc.simulate(p.event),
 };
@@ -36,7 +40,7 @@ export async function invoke(name, payload) {
 }
 
 export const view = {
-  getContext: async () => ({ moduleKey: 'permitlock-board', extension: {} }),
+  getContext: async () => ({ moduleKey: location.hash === '#admin' ? 'permitlock-admin' : 'permitlock-board', extension: {} }),
 };
 
 export const router = { open: () => {} };

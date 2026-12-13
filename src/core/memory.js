@@ -51,6 +51,9 @@ export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 }, approvers
     async visibleKeys(keys) {
       return keys.filter((k) => !hidden.includes(k));
     },
+    async findUsers(query) {
+      return [{ id: 'u:priya', name: 'Priya Nair' }, { id: 'u:sam', name: 'Sam Okafor' }].filter((u) => u.name.toLowerCase().includes(String(query).toLowerCase()));
+    },
     async isAdmin(user) {
       return !approvers || approvers.includes(user.id);
     },

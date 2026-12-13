@@ -5,6 +5,12 @@ modules:
       resolver:
         function: resolver
       title: PermitLock
+  jira:adminPage:
+    - key: permitlock-admin
+      resource: main
+      resolver:
+        function: resolver
+      title: PermitLock settings
   jira:issuePanel:
     - key: permitlock-panel
       resource: main

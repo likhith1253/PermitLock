@@ -106,6 +106,11 @@ export function forgeJira() {
       const res = await asUser().requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`, { headers: { Accept: 'application/json' } }).catch(() => null);
       return !!res?.ok && !!(await res.json()).permissions?.ADMINISTER?.havePermission;
     },
+    async findUsers(query) {
+      const res = await asUser().requestJira(route`/rest/api/3/user/search?query=${query}&maxResults=10`, { headers: { Accept: 'application/json' } });
+      if (!res.ok) return [];
+      return (await res.json()).filter((u) => u.accountType === 'atlassian' && u.active).map((u) => ({ id: u.accountId, name: u.displayName }));
+    },
     async getIssueFields(key) {
       const issue = await call('GET', route`/rest/api/3/issue/${key}?fields=summary,labels,duedate`);
       return issue?.fields || null;

@@ -403,3 +403,25 @@ test('moving a permit to In Progress without sign-on is undone; a signed-on one 
   await t.svc.signOn(key, ravi);
   assert.equal(await t.svc.guardStart(key), false);
 });
+
+test('ADMIN: a stricter rule is versioned and pulls live work at once; settings are validated', async () => {
+  const t = setup();
+  const hot = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(hot, { kind: 'permit', hazard: 'WORK_AT_HEIGHT', zoneId: 'DH2', start: t.at(0), end: t.at(4) }, ravi);
+  await t.svc.approve(hot, priya);
+  await t.svc.signOn(hot, ravi);
+  const floor = await t.jira.createIssue({ summary: 'floor' });
+  await t.svc.register(floor, { kind: 'workorder', hazard: 'RAISED_FLOOR_WORK', zoneId: 'DH2', start: t.at(0), end: t.at(2) }, fire);
+  const before = (await t.svc.read(hot)).status;
+  const rs = (await t.svc.adminView(priya)).rules;
+  const rule = rs.rules.find((r) => r.id === 'R13');
+  await assert.rejects(t.svc.saveRules({ changes: { [rule.id]: 'BLOCK' } }, priya), { code: 'INVALID' });
+  const out = await t.svc.saveRules({ changes: { [rule.id]: 'BLOCK' }, note: 'Sparks from height' }, priya);
+  assert.equal(out.rules.version, 2);
+  assert.deepEqual(out.rules.history[0].diff, [{ id: rule.id, from: rule.severity, to: 'BLOCK' }]);
+  assert.notEqual(before, 'suspended');
+  assert.equal((await t.svc.read(hot)).status, 'suspended');
+  await assert.rejects(t.svc.saveSettings({ timezone: 'Mars/Base' }, priya), { code: 'INVALID' });
+  await assert.rejects(t.svc.saveSettings({ escalationMinutes: 1 }, priya), { code: 'INVALID' });
+  assert.equal((await t.svc.saveSettings({ escalationMinutes: 30, shiftLead: 'u:priya' }, priya)).settings.escalationMinutes, 30);
+});
