@@ -20,8 +20,6 @@ const handlers = {
   checkZone: (p) => svc.checkZone(p),
   seedDemo: () => svc.seedDemo({ withSop: true }),
   simulate: (p) => svc.simulate(p.event),
-  getSettings: async () => ({ projectKey: 'OPS' }),
-  saveSettings: async (p) => p,
 };
 
 export async function invoke(name, payload) {

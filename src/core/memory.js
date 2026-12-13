@@ -12,7 +12,7 @@ export function memoryStore(initial = {}) {
   };
 }
 
-export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 } } = {}) {
+export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 }, approvers = null, hidden = [] } = {}) {
   let seq = 100;
   const issues = new Map();
   const pageVersions = new Map(Object.entries(pages));
@@ -24,6 +24,11 @@ export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 } } = {}) {
   return {
     issues,
     log,
+    // approvers: null lets anyone approve; otherwise only listed user ids.
+    async canAccess(key, user, action) {
+      if (hidden.includes(key)) return false;
+      return action !== 'approve' || !approvers || approvers.includes(user.id);
+    },
     async createIssue({ summary }) {
       const key = `${project}-${++seq}`;
       issues.set(key, { key, summary, comments: [], labels: [], notifications: [] });

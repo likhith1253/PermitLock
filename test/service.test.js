@@ -173,3 +173,60 @@ test('demo seed + scripted events pull the right permits', async () => {
   assert.equal(b.zones.find((z) => z.id === 'DH1').state, 'block');
   assert.ok(b.upcoming.length >= 3);
 });
+
+test('demo reset refuses to wipe real work, but reloads over demo data', async () => {
+  const t = setup();
+  await t.svc.seedDemo();
+  await t.svc.simulate('fire');
+  await t.svc.seedDemo(); // demo over demo is fine
+  const real = await t.jira.createIssue({ summary: 'Real job' });
+  await t.svc.register(real, { kind: 'workorder', hazard: 'INSPECTION', zoneId: 'DH2', start: t.at(1), end: t.at(2) }, ravi);
+  await assert.rejects(t.svc.seedDemo(), { code: 'NOT_DEMO' });
+  assert.ok((await t.svc.getIssue(real)).registered, 'real record survives');
+});
+
+test('only project admins approve; hidden issues cannot be read or changed', async () => {
+  const jira = fakeJira({ approvers: ['u:priya'], hidden: ['OPS-999'] });
+  const svc = createService({ store: memoryStore(), jira, clock: () => '2026-12-15T09:00:00.000Z' });
+  const key = await jira.createIssue({ summary: 'hot' });
+  await svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: '2026-12-15T10:00:00Z', end: '2026-12-15T12:00:00Z' }, ravi);
+  await assert.rejects(svc.approve(key, fire), { code: 'FORBIDDEN' });
+  assert.equal((await svc.approve(key, priya)).activity.status, 'approved');
+  await assert.rejects(svc.getIssue('OPS-999', ravi), { code: 'FORBIDDEN' });
+  await assert.rejects(svc.register('OPS-999', { kind: 'workorder', hazard: 'INSPECTION', zoneId: 'DH1', start: '2026-12-15T10:00:00Z', end: '2026-12-15T11:00:00Z' }, ravi), { code: 'FORBIDDEN' });
+});
+
+test('approval is refused when the SOP version cannot be read', async () => {
+  const t = setup();
+  t.jira.getPageVersion = async () => ({ error: true });
+  const key = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: t.at(1), end: t.at(2), sopPageId: 'hot-work' }, ravi);
+  await assert.rejects(t.svc.approve(key, priya), { code: 'SOP_UNREADABLE' });
+});
+
+test('screens trigger at most one monitor pass a minute', async () => {
+  const t = setup();
+  let passes = 0;
+  const list = t.store.list;
+  t.store.list = (p) => (p === 'act:' && passes++, list(p));
+  await t.svc.board();
+  const after = passes;
+  await t.svc.board();
+  await t.svc.board();
+  assert.equal(passes - after, 2, 'later boards only read, no monitor pass'); // one act: read per board
+  t.advance(0.02); // 72 s
+  await t.svc.board();
+  assert.equal(passes - after, 4, 'stale after a minute: monitor runs again');
+});
+
+test('finished records move out of the live set but stay readable', async () => {
+  const t = setup();
+  const key = await t.jira.createIssue({ summary: 'loto' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(0), end: t.at(1) }, ravi);
+  await t.svc.approve(key, priya);
+  await t.svc.close(key, ravi);
+  assert.equal((await t.svc.activities()).length, 0);
+  assert.equal((await t.store.get(`arch:${key}`)).status, 'closed');
+  assert.equal((await t.svc.getIssue(key)).activity.status, 'closed');
+  await assert.rejects(t.svc.register(key, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(2), end: t.at(3) }, ravi), { code: 'BAD_STATE' });
+});

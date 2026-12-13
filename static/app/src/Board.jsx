@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import Panel, { Verdict, Status, WorkForm } from './Panel.jsx';
+import Panel, { Verdict, WorkForm } from './Panel.jsx';
 import { call, when, ago, windowText, ms, time, day, isDemo, relationText } from './lib.js';
 
 const H = 3600_000;

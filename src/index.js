@@ -4,7 +4,7 @@ import { HAZARDS } from './core/catalog.js';
 import { forgeStore } from './forge/store.js';
 import { forgeJira } from './forge/jira.js';
 
-const service = () => createService({ store: forgeStore, jira: forgeJira(forgeStore) });
+const service = () => createService({ store: forgeStore, jira: forgeJira() });
 const userOf = (context) => ({ id: context.accountId });
 
 // Resolver errors become { error } so the UI can show the real reason.
@@ -19,8 +19,10 @@ const safe = (fn) => async (req) => {
 };
 
 const resolver = new Resolver();
+// shortcut: the board and Rovo/MCP show all registered work site-wide, because a safety board
+// needs the whole picture; filter by project permission if a site mixes confidential projects.
 resolver.define('getBoard', safe(({ payload }) => service().board(payload?.at)));
-resolver.define('getIssue', safe(({ payload, context }) => service().getIssue(payload?.key || context.extension?.issue?.key)));
+resolver.define('getIssue', safe(({ payload, context }) => service().getIssue(payload?.key || context.extension?.issue?.key, userOf(context))));
 resolver.define('register', safe(({ payload, context }) => service().register(payload.key || context.extension?.issue?.key, payload.input, userOf(context))));
 resolver.define('approve', safe(({ payload, context }) => service().approve(payload.key, userOf(context), payload.acknowledge || [])));
 resolver.define('close', safe(({ payload, context }) => service().close(payload.key, userOf(context), payload.note)));
@@ -28,12 +30,6 @@ resolver.define('cancel', safe(({ payload, context }) => service().cancel(payloa
 resolver.define('checkZone', safe(({ payload }) => service().checkZone(payload)));
 resolver.define('seedDemo', safe(() => service().seedDemo()));
 resolver.define('simulate', safe(({ payload }) => service().simulate(payload.event)));
-resolver.define('getSettings', safe(async () => (await forgeStore.get('config')) || {}));
-resolver.define('saveSettings', safe(async ({ payload }) => {
-  const config = { projectKey: (payload.projectKey || '').trim().toUpperCase() || null };
-  await forgeStore.set('config', config);
-  return config;
-}));
 export const handler = resolver.getDefinitions();
 
 // Continuous monitoring: every issue change and every five minutes.
@@ -41,10 +37,11 @@ export async function onIssueEvent(event) {
   const key = event?.issue?.key;
   if (key && event.eventType === 'avi:jira:deleted:issue') {
     await forgeStore.del(`act:${key}`);
+    await forgeStore.del(`arch:${key}`);
   } else if (key && event?.issue?.fields?.status?.statusCategory?.key === 'done') {
     const rec = await forgeStore.get(`act:${key}`);
     if (rec?.kind === 'workorder' && rec.status === 'scheduled') {
-      await service().close(key, { id: 'jira', name: 'Jira (issue resolved)' }, 'Issue resolved in Jira').catch((e) => console.warn(e.message));
+      await service().close(key, { id: 'jira', name: 'Jira (issue resolved)', system: true }, 'Issue resolved in Jira').catch((e) => console.warn(e.message));
     }
   }
   await service().monitor();

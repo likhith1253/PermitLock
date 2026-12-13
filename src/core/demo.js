@@ -5,11 +5,12 @@ const iso = (t) => new Date(t).toISOString();
 
 function anchors(now) {
   const t = new Date(now).getTime();
-  const hour = Math.floor(t / H) * H;
+  // Local clock time, so "14:00" means 14:00 where the demo runs (UTC on Forge servers).
+  const hour = new Date(t).setMinutes(0, 0, 0);
   const day = (n, h) => {
     const d = new Date(hour);
-    d.setUTCDate(d.getUTCDate() + n);
-    d.setUTCHours(h, 0, 0, 0);
+    d.setDate(d.getDate() + n);
+    d.setHours(h, 0, 0, 0);
     return d.getTime();
   };
   return { t, hour, day };

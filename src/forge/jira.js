@@ -17,9 +17,18 @@ const adf = (text) => ({
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-export function forgeJira(store) {
+export function forgeJira() {
   const names = new Map();
   return {
+    // Runs as the signed-in user: Jira itself decides what they can see.
+    async canAccess(key, user, action) {
+      const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=project`, { headers: { Accept: 'application/json' } });
+      if (!res.ok) return false;
+      if (action !== 'approve') return true;
+      const projectKey = (await res.json()).fields.project.key;
+      const perm = await api.asUser().requestJira(route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS`, { headers: { Accept: 'application/json' } });
+      return perm.ok && !!(await perm.json()).permissions?.ADMINISTER_PROJECTS?.havePermission;
+    },
     async getIssueSummary(key) {
       const issue = await call('GET', route`/rest/api/3/issue/${key}?fields=summary`);
       return issue?.fields?.summary || null;
@@ -42,13 +51,9 @@ export function forgeJira(store) {
         to: { reporter: true, assignee: true, watchers: true },
       }),
     async createIssue({ summary, description }) {
-      const config = (await store.get('config')) || {};
-      let projectKey = config.projectKey;
-      if (!projectKey) {
-        const page = await call('GET', route`/rest/api/3/project/search?maxResults=1&orderBy=key`);
-        projectKey = page?.values?.[0]?.key;
-        if (!projectKey) throw new Error('No Jira project found. Create a project first.');
-      }
+      const page = await call('GET', route`/rest/api/3/project/search?maxResults=1&orderBy=key`);
+      const projectKey = page?.values?.[0]?.key;
+      if (!projectKey) throw new Error('No Jira project found. Create a project first.');
       const project = await call('GET', route`/rest/api/3/project/${projectKey}`);
       const types = (project.issueTypes || []).filter((t) => !t.subtask);
       const type = types.find((t) => /task|service request|work/i.test(t.name)) || types[0];
