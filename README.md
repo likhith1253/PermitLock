@@ -21,16 +21,25 @@ Most permit processes check for simultaneous-operations (SIMOPS) conflicts once,
 - **Deterministic verdicts.** `CLEAR`, `WARN` or `BLOCK` come from a rule table (hazard pair × zone scope × time overlap), each rule citing a standard such as OSHA 29 CFR 1910.147, NFPA 51B or NFPA 70E. No AI decides whether work is safe.
 - **Isolations outlast suspension.** Suspending an active LOTO, impairment, cooling shutdown or confined-space permit stops the work, not the hazard. The locks are still on, so energising that room stays blocked until the permit is closed.
 - **Guard rails on approval.** Only administrators of the issue's Jira project can approve. Blocked permits cannot be approved. Warnings must each be acknowledged. Nobody approves their own permit. A permit whose procedure can't be read is not approved. Every transition goes into an append-only audit trail.
+- **Sign-on, locks and stop confirmation.** Approval makes a permit ready. Work starts only when the holder signs on inside the window, and Jira moves an issue back to To Do if someone starts it early. Isolation permits record when locks go on and come off. A pulled permit stays on the board as **Stop not confirmed** until the holder taps *Stopped and made safe*, and goes to the shift lead if nobody does.
+- **Equipment, not just rooms.** Work can name an asset: a PDU, a busway, a chiller, a pre-action valve. Power, cooling and fire-protection links mean switching on busway BW-4 pulls the isolation on PDU-A3 in another room.
+- **Building signals.** A fire panel or BMS can POST to a webtrigger guarded by a shared secret (`x-permitlock-secret`). An impaired zone or asset counts as a work order until the panel clears it.
+- **Next safe window.** For blocked work PermitLock suggests the earliest start with no blocking conflict. It is advice only: the permit is checked again at approval and sign-on.
+- **Permit record on sign-off.** Signing off posts the whole story to the Jira issue: requester, approver, procedure version, acknowledged warnings and every audit step.
+- **Site settings and rule changes.** A Jira admin page sets the site timezone, the escalation time and the shift lead, and can switch single rules to Block, Warn or Off. Every rule change needs a note and is kept as a numbered version.
 - **One answer everywhere.** The Jira board, the issue panel, the Rovo agent and the MCP tools all call the same service.
 
 ## Surfaces
 
 | Where | What |
 |---|---|
-| **Jira → Apps → PermitLock** | Site board: zone map coloured by risk with a 72-hour time slider, schedule by zone with conflict bands, live alerts, conflicts ahead, a planning check, and demo controls. |
-| **Issue panel** | Register an issue as a permit or work order, see its verdict with a live preview while you fill it in, approve, close, and read the audit trail. |
-| **Rovo agent** | "PermitLock Safety" answers questions such as "Is Data Hall 1 safe for hot work this afternoon?" using read-only actions. |
-| **MCP** | The same five actions are exposed through `rovo:mcp`. [`skills/permitlock/SKILL.md`](skills/permitlock/SKILL.md) tells external agents (Claude, Cursor) how to use them. |
+| **Jira → Apps → PermitLock** | Site board: what needs you first (unconfirmed stops, your permits, approvals), zone map coloured by risk with a 72-hour time slider, schedule by zone with conflict bands, live alerts, conflicts ahead, a planning check, and demo controls. |
+| **Issue panel** | Register an issue as a permit or work order, pick the Confluence procedure by title, approve, sign on, record locks, confirm a stop, sign off, and read the audit trail. |
+| **Jira admin page** | Site timezone, escalation time, shift lead, the building-signal secret, and versioned rule severities. |
+| **Confluence macro** | *PermitLock site status* lists every live permit and its state, for shift briefings. |
+| **JQL** | `issue.property[permitlock].state = SUSPENDED` and `issue in permitConflicts("KAN-8")`. |
+| **Rovo agent** | "PermitLock Safety" answers questions such as "Is Data Hall 1 safe for hot work this afternoon?", suggests a safe window, and can file a permit request for you. It cannot approve one. |
+| **MCP** | The read-only actions are exposed through `rovo:mcp`. [`skills/permitlock/SKILL.md`](skills/permitlock/SKILL.md) tells external agents (Claude, Cursor) how to use them. |
 
 ## Try it in 60 seconds
 
@@ -76,7 +85,7 @@ Design notes and trade-offs are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md
 npm test
 ```
 
-30 tests cover the engine and the service end to end. They include live revocation, alerts delivered exactly once across repeated monitor runs, a future suspension driven by a booking two days ahead, SOP drift, re-approval after a conflict clears, order-independence of the monitor, approval permissions, and the demo refusing to wipe real data.
+41 tests cover the engine and the service end to end. They include sign-on and the start guard, equipment links, rule versions, building signals, the sign-off record, timezone conversion across DST, live revocation, alerts delivered exactly once across repeated monitor runs, a future suspension driven by a booking two days ahead, SOP drift, re-approval after a conflict clears, order-independence of the monitor, approval permissions, and the demo refusing to wipe real data.
 
 ## Deploy
 
@@ -85,9 +94,10 @@ See [`docs/DEPLOY.md`](docs/DEPLOY.md).
 ## Limits
 
 - Permits are edited from the PermitLock panel; changing a Jira field does not move them. Labelled work orders follow their labels and due date, but start when PermitLock first sees them, so they can't be booked days ahead. Editing an approved permit sends it back for approval.
-- The site model (zones and adjacency) is built in. Jira Assets sync is future work.
+- The site model (zones, adjacency and equipment links) is built in. Jira Assets sync is future work.
 - The conflict rules are a reasonable starting set, not a substitute for a site's own safety case.
 - The board, the Rovo agent and the MCP tools show every hazard on the site, because a safety view must not hide one. Work in projects the reader can't browse shows as "Restricted work item". Issue-level actions check the user's own Jira access, and only Jira admins can load or drive the demo. Issue security levels are not checked.
+- Rovo was not available on the test site, so the agent actions are covered by the service tests only.
 - Monitor writes use read-compare-write with a revision number, not a transaction. Overlapping runs can skip a write, which the next run repairs. Alerts are de-duplicated by event id.
 
 ## License
