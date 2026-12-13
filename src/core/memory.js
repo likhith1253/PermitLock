@@ -29,6 +29,12 @@ export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 }, approvers
       if (hidden.includes(key)) return false;
       return action !== 'approve' || !approvers || approvers.includes(user.id);
     },
+    async visibleKeys(keys) {
+      return keys.filter((k) => !hidden.includes(k));
+    },
+    async isAdmin(user) {
+      return !approvers || approvers.includes(user.id);
+    },
     async createIssue({ summary }) {
       const key = `${project}-${++seq}`;
       issues.set(key, { key, summary, comments: [], labels: [], notifications: [] });

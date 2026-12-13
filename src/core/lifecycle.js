@@ -63,7 +63,7 @@ export function suspend(permit, now, reason, conflicts = []) {
   return withAudit(
     permit,
     { at: now, by: 'PermitLock', action: 'SUSPENDED', note: reason },
-    { status: 'suspended', suspension: { reason, at: now, conflicts } },
+    { status: 'suspended', suspension: { reason, at: now, conflicts, wasActive: permit.status === 'active' } },
   );
 }
 

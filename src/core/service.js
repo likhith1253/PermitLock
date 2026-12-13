@@ -20,7 +20,7 @@ export class ServiceError extends Error {
  * triggers, the local demo) goes through here.
  *
  * store: { get(key), set(key, value), del(key), list(prefix) -> [{key, value}] }
- * jira:  { canAccess, getIssueSummary, getUserName, comment, addLabel, notify, createIssue, getPageVersion }
+ * jira:  { canAccess, visibleKeys, isAdmin, getIssueSummary, getUserName, comment, addLabel, notify, createIssue, getPageVersion }
  * clock: () => ISO string
  */
 export function createService({ store, jira, clock = () => new Date().toISOString() }) {
@@ -33,6 +33,32 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     if (!a) throw new ServiceError('NOT_FOUND', `${key} is not registered with PermitLock.`);
     return a;
   };
+
+  // Site-wide views keep every conflict (a safety board must not hide a hazard) but blank the
+  // text of issues the reader can't open in Jira. user undefined = trusted internal caller.
+  async function redact(result, user) {
+    if (!user) return result;
+    const keys = new Set();
+    JSON.stringify(result, (k, v) => ((k === 'key' || k === 'otherKey') && typeof v === 'string' && keys.add(v), v));
+    const visible = user.id ? await jira.visibleKeys([...keys], user) : [];
+    const hidden = new Set([...keys].filter((k) => !visible.includes(k)));
+    if (!hidden.size) return result;
+    const walk = (v) => {
+      if (Array.isArray(v)) return v.map(walk);
+      if (!v || typeof v !== 'object') return v;
+      const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+      if (hidden.has(out.key) && 'summary' in out) out.summary = 'Restricted work item';
+      if (hidden.has(out.otherKey) && 'otherSummary' in out) out.otherSummary = 'Restricted work item';
+      return out;
+    };
+    return walk(result);
+  }
+
+  async function requireAdmin(user) {
+    if (user && !user.system && !(await jira.isAdmin(user))) {
+      throw new ServiceError('FORBIDDEN', 'Only Jira administrators can load or drive the demo.');
+    }
+  }
 
   // Checks the person can see the issue, and for approvals that they are a project admin.
   // System callers (triggers) and internal demo steps skip this.
@@ -165,10 +191,10 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     await monitorIfStale();
     const [acts, s] = await Promise.all([activities(), site()]);
     const rec = acts.find((a) => a.key === key) || (await store.get(`arch:${key}`));
-    return { registered: !!rec, activity: rec ? describe(rec, acts, s, clock()) : null, site: s, hazards: HAZARDS, now: clock() };
+    return redact({ registered: !!rec, activity: rec ? describe(rec, acts, s, clock()) : null, site: s, hazards: HAZARDS, now: clock() }, user);
   }
 
-  async function register(key, input, user, { demo = false } = {}) {
+  async function register(key, input, user, { demo = false, auto = false } = {}) {
     await authorize(key, user, 'edit');
     const s = await site();
     const errors = validateActivity(input, s);
@@ -188,7 +214,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
         key, summary: summary || key, ...fields,
         status: input.kind === 'permit' ? 'requested' : 'scheduled',
         requestedBy: user.id, requestedByName: user.name || (await userName(user.id)),
-        acknowledged: [], notified: [], suspension: null, createdAt: now, demo,
+        acknowledged: [], notified: [], suspension: null, createdAt: now, demo, auto,
         audit: [{ at: now, by: user.name || user.id, action: input.kind === 'permit' ? 'REQUESTED' : 'SCHEDULED', note: '' }],
       };
     } else {
@@ -243,8 +269,30 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   const close = (key, user, note) => transition(key, user, 'edit', async (rec) => life.close(rec, { by: user.id, byName: user.name || (await userName(user.id)), now: clock(), note }));
   const cancel = (key, user, note) => transition(key, user, 'edit', async (rec) => life.cancel(rec, { by: user.id, byName: user.name || (await userName(user.id)), now: clock(), note }));
 
+  /**
+   * Picks up an ordinary Jira issue labelled zone-<ID> and hazard-<type> (e.g. zone-dh1,
+   * hazard-fire-suppression-impairment) as a work order, so other teams' tickets count without
+   * anyone opening PermitLock. Records registered in the panel are left alone.
+   */
+  async function ingest(key, { labels = [], duedate = null, summary } = {}) {
+    const s = await site();
+    const find = (prefix) => labels.map((l) => l.toLowerCase()).find((l) => l.startsWith(prefix))?.slice(prefix.length);
+    const zoneId = find('zone-')?.toUpperCase();
+    const hazard = find('hazard-')?.toUpperCase().replace(/-/g, '_');
+    if (!s.zones.some((z) => z.id === zoneId) || !HAZARDS[hazard]) return null;
+    const existing = await read(key);
+    if (existing && (!existing.auto || TERMINAL.includes(existing.status))) return null;
+    // shortcut: the window runs from first sight to the end of the due date (or 8 h); read a
+    // start-date field if sites need to book labelled work days ahead.
+    const start = existing?.start || clock();
+    let end = duedate ? new Date(`${duedate}T23:59:59`).toISOString() : existing?.end || new Date(ms(start) + 8 * H).toISOString();
+    if (ms(end) <= ms(start)) end = new Date(ms(start) + 8 * H).toISOString();
+    if (existing && existing.zoneId === zoneId && existing.hazard === hazard && existing.end === end) return null;
+    return register(key, { kind: 'workorder', hazard, zoneId, start, end, summary }, { id: 'jira', name: 'Jira labels', system: true }, { auto: true });
+  }
+
   /** Hypothetical check: "is zone X safe for hazard Y between A and B?" */
-  async function checkZone({ zoneId, hazard, start, end }) {
+  async function checkZone({ zoneId, hazard, start, end }, user) {
     const s = await site();
     const now = clock();
     const startIso = start || now;
@@ -255,14 +303,14 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     const ev = evaluate({ key: '__check__', hazard, zoneId, start: startIso, end: endIso }, acts, s, now);
     const zone = s.zones.find((z) => z.id === zoneId);
     const busy = acts.filter((a) => isLiveHazard(a) && a.zoneId === zoneId && ms(a.start) < ms(endIso) && ms(startIso) < ms(a.end));
-    return {
+    return redact({
       zone: { id: zoneId, name: zone.name }, hazard, hazardLabel: HAZARDS[hazard].label, start: startIso, end: endIso,
       verdict: ev.verdict, conflicts: ev.conflicts,
       otherWorkInZone: busy.map((a) => ({ key: a.key, summary: a.summary, hazard: a.hazard, status: a.status, start: a.start, end: a.end })),
-    };
+    }, user);
   }
 
-  async function board(at) {
+  async function board(at, user) {
     await monitorIfStale();
     const now = clock();
     const [acts, s] = await Promise.all([activities(), site()]);
@@ -288,11 +336,12 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       }
     }
     upcoming.sort((x, y) => ms(x.window.start) - ms(y.window.start));
-    return { now, at: atIso, site: s, hazards: HAZARDS, rules: RULES, items, zones, upcoming, alerts: await alerts() };
+    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: RULES, items, zones, upcoming, alerts: await alerts() }, user);
   }
 
   /** Create the demo scenario as real issues. Only over an empty store or earlier demo data. */
-  async function seedDemo({ withSop = false } = {}) {
+  async function seedDemo({ withSop = false } = {}, user) {
+    await requireAdmin(user);
     const tracked = [...(await store.list('act:')), ...(await store.list('arch:'))];
     if (tracked.some((e) => !e.value.demo)) {
       throw new ServiceError('NOT_DEMO', 'PermitLock already tracks real work on this site, so the demo will not reset it.');
@@ -324,14 +373,15 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   }
 
   /** Make one scripted site change happen: creates a real work order. */
-  async function simulate(eventKey) {
+  async function simulate(eventKey, user) {
+    await requireAdmin(user);
     const def = DEMO_EVENTS[eventKey];
     if (!def) throw new ServiceError('INVALID', `Unknown demo event: ${eventKey}`);
     const item = def.build(clock());
     const key = await jira.createIssue({ summary: item.summary, description: 'Work order created by the PermitLock demo.' });
     await register(key, item, { ...item.requester, system: true }, { demo: true });
-    return board();
+    return board(undefined, user);
   }
 
-  return { board, getIssue, register, approve, close, cancel, checkZone, monitor, seedDemo, simulate, alerts, site, activities };
+  return { board, redact, ingest, getIssue, register, approve, close, cancel, checkZone, monitor, seedDemo, simulate, alerts, site, activities };
 }

@@ -230,3 +230,46 @@ test('finished records move out of the live set but stay readable', async () => 
   assert.equal((await t.svc.getIssue(key)).activity.status, 'closed');
   await assert.rejects(t.svc.register(key, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(2), end: t.at(3) }, ravi), { code: 'BAD_STATE' });
 });
+
+test('a suspended LOTO that was in place still blocks energising the room', async () => {
+  const t = setup();
+  const loto = await t.jira.createIssue({ summary: 'Isolate PDU' });
+  await t.svc.register(loto, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(-1), end: t.at(6) }, ravi);
+  assert.equal((await t.svc.approve(loto, priya)).activity.status, 'active');
+  // Something else suspends the isolation permit while the locks are on.
+  const cause = await t.jira.createIssue({ summary: 'Generator run' });
+  await t.svc.register(cause, { kind: 'workorder', hazard: 'ENERGISATION', zoneId: 'ERA', start: t.at(0), end: t.at(1) }, fire);
+  assert.equal((await t.svc.getIssue(loto)).activity.status, 'suspended');
+  const r = await t.svc.checkZone({ zoneId: 'ERA', hazard: 'ENERGISATION', start: t.at(2), end: t.at(3) });
+  assert.equal(r.verdict, 'BLOCK', 'locks are still on, so energising must stay blocked');
+});
+
+test('site views keep hidden conflicts but blank their text; demo is admin-only', async () => {
+  const jira = fakeJira({ approvers: ['u:priya'], hidden: ['OPS-102'] });
+  const svc = createService({ store: memoryStore(), jira, clock: () => '2026-12-15T09:00:00.000Z' });
+  const a = await jira.createIssue({ summary: 'Weld brackets' });
+  const b = await jira.createIssue({ summary: 'Secret sprinkler isolation' });
+  await svc.register(a, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: '2026-12-15T10:00:00Z', end: '2026-12-15T12:00:00Z' }, ravi);
+  await svc.register(b, { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'DH1', start: '2026-12-15T10:00:00Z', end: '2026-12-15T12:00:00Z' }, { id: 'system', system: true });
+  const view = await svc.board('2026-12-15T10:30:00.000Z', ravi);
+  assert.ok(!JSON.stringify(view).includes('Secret'), 'hidden summary never leaves the service');
+  assert.equal(view.zones.find((z) => z.id === 'DH1').state, 'block', 'the hazard itself is still shown');
+  assert.equal((await svc.checkZone({ zoneId: 'DH1', hazard: 'HOT_WORK' }, { id: null })).verdict, 'BLOCK');
+  await assert.rejects(svc.seedDemo({}, ravi), { code: 'FORBIDDEN' });
+  await assert.rejects(svc.simulate('fire', ravi), { code: 'FORBIDDEN' });
+});
+
+test('INGEST: a plain labelled Jira ticket from another team pulls an active permit', async () => {
+  const t = setup();
+  const hot = await activeHotWork(t);
+  const ticket = await t.jira.createIssue({ summary: 'Sprinkler valve swap' });
+  assert.equal(await t.svc.ingest(ticket, { labels: ['facilities', 'note'], summary: 'x' }), null, 'unlabelled tickets are ignored');
+  await t.svc.ingest(ticket, { labels: ['Zone-DH1', 'hazard-fire-suppression-impairment'], duedate: '2026-12-15', summary: 'Sprinkler valve swap' });
+  const rec = await t.store.get(`act:${ticket}`);
+  assert.equal(rec.auto, true);
+  assert.equal(rec.kind, 'workorder');
+  assert.equal((await t.svc.getIssue(hot)).activity.status, 'suspended');
+  assert.ok(t.jira.issues.get(hot).labels.includes('permit-suspended'));
+  // Panel-registered records are never overwritten by labels.
+  assert.equal(await t.svc.ingest(hot, { labels: ['zone-era', 'hazard-inspection'] }), null);
+});

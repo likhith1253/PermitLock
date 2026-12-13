@@ -24,8 +24,13 @@ export function zoneRelation(site, z1, z2) {
 }
 
 /** Is this record a live hazard other work must respect? */
+// Suspending these permits stops the work, not the hazard: locks, impairments and shutdowns
+// stay in place until someone removes them, so they keep blocking other work.
+const PERSISTS = ['ELECTRICAL_LOTO', 'FIRE_SUPPRESSION_IMPAIRMENT', 'COOLING_SHUTDOWN', 'CONFINED_SPACE'];
+
 export function isLiveHazard(act) {
   if (act.kind === 'workorder') return act.status === 'scheduled';
+  if (act.status === 'suspended') return !!act.suspension?.wasActive && PERSISTS.includes(act.hazard);
   return act.status === 'approved' || act.status === 'active';
 }
 

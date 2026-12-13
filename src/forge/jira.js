@@ -29,6 +29,25 @@ export function forgeJira() {
       const perm = await asUser().requestJira(route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS`, { headers: { Accept: 'application/json' } });
       return perm.ok && !!(await perm.json()).permissions?.ADMINISTER_PROJECTS?.havePermission;
     },
+    // Checked per project, one call each.
+    // shortcut: ignores issue-level security schemes; switch to a JQL search as the user if a site uses them.
+    async visibleKeys(keys) {
+      const projects = [...new Set(keys.map((k) => k.split('-')[0]))];
+      const ok = new Set();
+      for (const p of projects) {
+        const res = await asUser().requestJira(route`/rest/api/3/mypermissions?projectKey=${p}&permissions=BROWSE_PROJECTS`, { headers: { Accept: 'application/json' } }).catch(() => null);
+        if (res?.ok && (await res.json()).permissions?.BROWSE_PROJECTS?.havePermission) ok.add(p);
+      }
+      return keys.filter((k) => ok.has(k.split('-')[0]));
+    },
+    async isAdmin() {
+      const res = await asUser().requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`, { headers: { Accept: 'application/json' } }).catch(() => null);
+      return !!res?.ok && !!(await res.json()).permissions?.ADMINISTER?.havePermission;
+    },
+    async getIssueFields(key) {
+      const issue = await call('GET', route`/rest/api/3/issue/${key}?fields=summary,labels,duedate`);
+      return issue?.fields || null;
+    },
     async getIssueSummary(key) {
       const issue = await call('GET', route`/rest/api/3/issue/${key}?fields=summary`);
       return issue?.fields?.summary || null;
