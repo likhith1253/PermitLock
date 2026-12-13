@@ -1,10 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { router } from '@forge/bridge';
-import { call } from './lib.js';
+import { call, when, isDemo } from './lib.js';
 
 // Confluence macro: what PermitLock says about the site right now, straight from Jira.
 const ORDER = ['SUSPENDED', 'LOCKS APPLIED', 'ACTIVE', 'READY', 'REQUESTED', 'SCHEDULED'];
 const LABEL = { SUSPENDED: 'Pulled (stop work)', 'LOCKS APPLIED': 'Locks applied', ACTIVE: 'Signed on', READY: 'Ready', REQUESTED: 'Awaiting approval', SCHEDULED: 'Scheduled work' };
+
+// What the incoming shift must know about each job, in the order they need it.
+const notes = (r) => [
+  r.stopUnconfirmed && 'Stop not confirmed: check the work has stopped',
+  r.pulledFor && `Pulled: ${r.pulledFor}`,
+  r.locksSince && `Locks on since ${when(r.locksSince)}`,
+  r.holder && `Held by ${r.holder}${r.end ? ` until ${when(r.end)}` : ''}`,
+  r.handoverTo && `Handover to ${r.handoverTo} waiting: ${r.handoverNote}`,
+].filter(Boolean);
+const attention = (r) => r.stopUnconfirmed || !!r.handoverTo;
 
 export default function Status() {
   const [rows, setRows] = useState(null);
@@ -20,7 +30,9 @@ export default function Status() {
   const live = rows.filter((r) => ORDER.includes(r.state)).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   return (
     <div className="status-macro">
-      <strong>PermitLock: live work</strong> <span className="muted small">refreshes every minute</span>
+      {isDemo() && <p className="small"><a href="#">← Back to the board</a> · Preview of the Confluence macro</p>}
+      <strong>PermitLock: shift handover</strong> <span className="muted small">live from Jira, refreshed {when(new Date().toISOString())}</span>
+      {live.some(attention) && <div className="banner danger small" role="alert">Before you hand over: {live.filter(attention).map((r) => r.key).join(', ')} need someone on site to act.</div>}
       {live.length === 0 && <div className="muted">No live permits or work orders.</div>}
       <table>
         <tbody>
@@ -29,6 +41,7 @@ export default function Status() {
               <td><span className="state-pill">{LABEL[r.state]}</span></td>
               <td><a href="#" onClick={(e) => { e.preventDefault(); router.open(`/browse/${r.key}`); }}>{r.key}</a> {r.summary}</td>
               <td className="muted small">{[r.zoneId, r.hazard?.replace(/_/g, ' ').toLowerCase()].filter(Boolean).join(' · ')}</td>
+              <td className="small">{notes(r).map((n) => <div key={n}>{n}</div>)}</td>
             </tr>
           ))}
         </tbody>

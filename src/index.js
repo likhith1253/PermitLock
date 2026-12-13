@@ -26,9 +26,9 @@ const resolver = new Resolver();
 resolver.define('getBoard', safe(async ({ payload, context }) => {
   await learnFields().catch((e) => console.warn(`learn fields: ${e.message}`));
   // Once field ids are known, write the state field on records that predate it.
-  if ((await forgeStore.get('fieldIds')) && !(await forgeStore.get('statesSynced3'))) {
+  if ((await forgeStore.get('fieldIds')) && !(await forgeStore.get('statesSynced4'))) {
     await service().resyncStates();
-    await forgeStore.set('statesSynced3', true);
+    await forgeStore.set('statesSynced4', true);
   }
   return service().board(payload?.at, userOf(context));
 }));

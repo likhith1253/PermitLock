@@ -76,14 +76,14 @@ button.link { border: 0; background: none; color: var(--link); padding: 4px 0; }
 .tick-label { font-size: 13px; fill: var(--muted); }
 .row-label { font-size: 14px; fill: var(--text); font-weight: 600; }
 .row-line { stroke: var(--hover); }
-.band.b-BLOCK { fill: var(--red); fill-opacity: .16; }
+.band.b-BLOCK { fill: var(--red-line); fill-opacity: .16; }
 .band.b-WARN { fill: var(--yellow-line); fill-opacity: .22; }
 .bar-g { cursor: pointer; }
 .bar { stroke-width: 1.5; }
 .bar.k-permit { fill: var(--blue-soft); stroke: var(--blue); }
 .bar.k-permit.s-active { fill: var(--blue); }
 .bar.k-permit.s-requested { fill: var(--card); stroke-dasharray: 4 3; stroke: var(--muted); }
-.bar.k-permit.s-suspended { fill: var(--red); stroke: var(--red); }
+.bar.k-permit.s-suspended { fill: var(--ds-background-danger-bold, #c9372c); stroke: var(--red-line); }
 .bar.k-workorder { fill: var(--purple-soft); stroke: var(--purple); }
 .bar.s-closed, .bar.s-expired, .bar.s-done, .bar.s-cancelled { fill: var(--hover); stroke: var(--line); }
 .bar-label { font-size: 13px; fill: var(--text); pointer-events: none; font-weight: 600; }
@@ -132,7 +132,7 @@ button.link { border: 0; background: none; color: var(--link); padding: 4px 0; }
 .panel-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .banner { border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
 .banner-title { font-weight: 800; margin-bottom: 4px; }
-.banner.danger { background: var(--red); color: var(--inverse); }
+.banner.danger { background: var(--ds-background-danger-bold, #c9372c); color: var(--inverse); }
 .banner.warn { background: var(--yellow-soft); border: 1px solid var(--yellow-line); }
 .meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0; }
 .meta dt { color: var(--muted); }
@@ -149,7 +149,7 @@ button.link { border: 0; background: none; color: var(--link); padding: 4px 0; }
 .audit li { padding: 4px 0 8px 12px; position: relative; }
 .audit li::before { content: ''; position: absolute; left: -6px; top: 9px; width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
 .audit-action { font-weight: 700; font-size: 12px; }
-.audit-SUSPENDED::before { background: var(--red) !important; }
+.audit-SUSPENDED::before { background: var(--red-line) !important; }
 .audit-APPROVED::before, .audit-ACTIVATED::before { background: var(--blue) !important; }
 .audit-SUSPENDED .audit-action { color: var(--red); }
 
@@ -199,3 +199,11 @@ button.big { padding: 10px 16px; font-size: 15px; font-weight: 700; }
 
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 body.embedded { background: transparent; }
+.status-macro td { vertical-align: top; }
+.status-macro td:last-child { width: 42%; }
+.status-macro td:last-child div + div { margin-top: 2px; }
+/* Below this width the map's labels would shrink past readable: scroll sideways instead. */
+.map-scroll { overflow-x: auto; }
+.map-scroll .zonemap { min-width: 760px; }
+.timeline-scroll { overflow-x: auto; }
+.timeline-scroll .timeline { min-width: 760px; }

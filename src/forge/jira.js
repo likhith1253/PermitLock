@@ -1,5 +1,6 @@
 import { asApp, asUser, route } from '@forge/api';
 import { forgeStore } from './store.js';
+import { handoverFacts } from '../core/service.js';
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
@@ -70,7 +71,7 @@ export function forgeJira() {
     /** Mirror PermitLock's state onto the issue: state field, plus the Flagged marker while suspended. */
     async syncState(key, state, rec = {}) {
       // Issue property: readable without screen config, indexed for JQL (issue.property[permitlock].state).
-      await call('PUT', route`/rest/api/3/issue/${key}/properties/permitlock`, { state, zone: rec.zoneId || null, hazard: rec.hazard || null, kind: rec.kind || null });
+      await call('PUT', route`/rest/api/3/issue/${key}/properties/permitlock`, handoverFacts(rec, state));
       await setAppField(key, 'state', state);
       const f = await fields();
       if (f.flagged) await call('PUT', route`/rest/api/3/issue/${key}`, { fields: { [f.flagged]: state === 'SUSPENDED' ? [{ value: 'Impediment' }] : null } });
@@ -205,6 +206,6 @@ export async function sitePermits() {
   const body = await res.json();
   return (body.issues || []).map((i) => {
     const p = i.properties?.permitlock || {};
-    return { key: i.key, summary: i.fields.summary, state: p.state, zoneId: p.zone, hazard: p.hazard, status: i.fields.status?.name };
+    return { ...p, key: i.key, summary: i.fields.summary, zoneId: p.zone, status: i.fields.status?.name };
   });
 }

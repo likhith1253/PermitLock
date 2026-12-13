@@ -17,6 +17,18 @@ export function stateOf(rec) {
 export const DEFAULT_SETTINGS = { timezone: 'Europe/London', escalationMinutes: 15, shiftLead: null, shiftTimes: ['07:00', '19:00'] };
 const iso = (t) => new Date(t).toISOString();
 
+/** What a shift handover needs to know about one job. Stored on the Jira issue as a property. */
+export function handoverFacts(rec, state) {
+  return {
+    state, zone: rec.zoneId || null, hazard: rec.hazard || null, kind: rec.kind || null,
+    end: rec.end || null, holder: rec.status === 'active' ? rec.signedOnByName || null : null,
+    locksSince: rec.locks === 'applied' ? rec.locksAppliedAt || null : null,
+    stopUnconfirmed: rec.suspension?.stopConfirmed === false,
+    pulledFor: rec.status === 'suspended' ? String(rec.suspension?.reason || '').slice(0, 200) || null : null,
+    handoverTo: rec.handoverToName || null, handoverNote: rec.handoverNote || null,
+  };
+}
+
 export class ServiceError extends Error {
   constructor(code, message) {
     super(message);
@@ -397,11 +409,16 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     const all = [...acts, ...soft];
     const horizon = ms(now) + 14 * 24 * H;
     let at = Math.max(ms(base.start), ms(now));
+    const assumes = new Set();
     for (let i = 0; i < 50 && at < horizon; i++) {
       const t = { ...base, start: iso(at), end: iso(at + dur) };
       const ev = evaluate(t, acts, s, now, { rules, soft });
       const blocks = ev.conflicts.filter((c) => c.severity === 'BLOCK');
-      if (!blocks.length) return redact({ advisory: true, start: t.start, end: t.end, verdict: ev.verdict, warnings: ev.conflicts }, user);
+      if (!blocks.length) {
+        const note = assumes.size ? `Assumes the locks on ${[...assumes].join(', ')} come off by then.` : null;
+        return redact({ advisory: true, start: t.start, end: t.end, verdict: ev.verdict, warnings: ev.conflicts, assumes: [...assumes], note }, user);
+      }
+      for (const c of blocks) if (all.find((a) => a.key === c.otherKey)?.locks === 'applied') assumes.add(c.otherKey);
       const ends = blocks.map((c) => endOf(all.find((a) => a.key === c.otherKey), now));
       const later = ends.filter((e) => Number.isFinite(e) && e > at);
       if (!later.length) {

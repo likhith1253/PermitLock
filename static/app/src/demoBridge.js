@@ -1,6 +1,6 @@
 // Local demo stand-in for @forge/bridge. Runs the real PermitLock service in the
 // browser with an in-memory store, a fake Jira and a clock you can fast-forward.
-import { createService } from '../../../src/core/service.js';
+import { createService, handoverFacts } from '../../../src/core/service.js';
 import { memoryStore, fakeJira } from '../../../src/core/memory.js';
 
 let offset = 0;
@@ -24,6 +24,7 @@ const handlers = {
   handover: async (p) => { const r = await svc.read(p.key); return svc.handover(p.key, { id: r.signedOnBy, name: r.signedOnByName }, p); },
   acceptHandover: async (p) => { const r = await svc.read(p.key); return svc.acceptHandover(p.key, { id: r.handoverTo, name: r.handoverToName }); },
   dismissSyncError: () => svc.dismissSyncError(you).then(() => ({ ok: true })),
+  sitePermits: async () => (await svc.activities()).map((a) => ({ ...handoverFacts(a, svc.stateOf(a)), key: a.key, summary: a.summary, zoneId: a.zoneId })),
   confirmStop: (p) => svc.confirmStop(p.key, you, p.note),
   nextSafeWindow: (p) => svc.nextSafeWindow(p),
   checkZone: (p) => svc.checkZone(p),
@@ -45,7 +46,7 @@ export async function invoke(name, payload) {
 }
 
 export const view = {
-  getContext: async () => ({ moduleKey: location.hash === '#admin' ? 'permitlock-admin' : 'permitlock-board', extension: {} }),
+  getContext: async () => ({ moduleKey: location.hash === '#admin' ? 'permitlock-admin' : location.hash === '#status' ? 'permitlock-status' : 'permitlock-board', extension: {} }),
 };
 
 export const router = { open: () => {} };

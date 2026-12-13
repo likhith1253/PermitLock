@@ -556,3 +556,15 @@ test('SYNC: a later success clears the board warning for the same thing', async 
   await t.svc.signal({ source: 'Fire panel', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', target: 'DH1' });
   assert.equal((await t.svc.board(undefined, priya)).syncError, undefined);
 });
+
+test('SAFE WINDOW: a suggestion after a locked isolation says it assumes the locks come off', async () => {
+  const t = setup();
+  const lo = await t.jira.createIssue({ summary: 'isolate' });
+  await t.svc.register(lo, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(-0.5), end: t.at(2) }, ravi);
+  await t.svc.approve(lo, priya);
+  await t.svc.signOn(lo, ravi);
+  await t.svc.applyLocks(lo, ravi, 'locks on');
+  const r = await t.svc.nextSafeWindow({ hazard: 'ENERGISATION', zoneId: 'ERA', start: t.at(0), end: t.at(1) }, priya);
+  assert.equal(r.start, t.at(2));
+  assert.deepEqual(r.assumes, [lo]);
+});

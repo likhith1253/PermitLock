@@ -310,6 +310,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
         <div className="safe-window">
           {!safe && <button className="link" onClick={async () => setSafe(await call('nextSafeWindow', { key: issueKey }).catch((e) => ({ reason: e.message })))}>Find the next safe window</button>}
           {safe?.start && <div><strong>Earliest safe window:</strong> {windowText(safe, now)} <span className="muted small">(advisory{safe.verdict === 'WARN' ? ', has warnings' : ''})</span></div>}
+          {safe?.note && <div className="small">{safe.note}</div>}
           {safe && !safe.start && <div className="muted">{safe.reason}{safe.blockedBy?.length ? `: ${safe.blockedBy.map((b) => b.otherKey).join(', ')}` : ''}</div>}
         </div>
       )}

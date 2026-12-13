@@ -25,7 +25,7 @@ Most permit processes check for simultaneous-operations (SIMOPS) conflicts once,
 - **Shift handover.** The holder hands a signed-on permit to the next shift with a note. The named person accepts at the work face, and until then the outgoing holder stays responsible. The approver can't take it over.
 - **Equipment, not just rooms.** Work can name an asset: a PDU, a busway, a chiller, a pre-action valve. Power, cooling and fire-protection links mean switching on busway BW-4 pulls the isolation on PDU-A3 in another room.
 - **Building signals.** A fire panel or BMS can POST to a webtrigger guarded by a shared secret (`x-permitlock-secret`). An impaired zone or asset counts as a work order until the panel clears it.
-- **Next safe window.** For blocked work PermitLock suggests the earliest start with no blocking conflict. It is advice only: the permit is checked again at approval and sign-on.
+- **Next safe window.** For blocked work PermitLock suggests the earliest start with no blocking conflict. It is advice only: the permit is checked again at approval and sign-on, and if the window depends on locks coming off on time, it says so.
 - **Permit record on sign-off.** Signing off posts the whole story to the Jira issue: requester, approver, procedure version, acknowledged warnings and every audit step.
 - **Site settings and rule changes.** A Jira admin page sets the site timezone, the escalation time and the shift lead, and can switch single rules to Block, Warn or Off. Every rule change needs a note and is kept as a numbered version.
 - **One answer everywhere.** The Jira board, the issue panel, the Rovo agent and the MCP tools all call the same service.
@@ -37,7 +37,7 @@ Most permit processes check for simultaneous-operations (SIMOPS) conflicts once,
 | **Jira → Apps → PermitLock** | Site board: what needs you first (unconfirmed stops, your permits, approvals), zone map coloured by risk with a 72-hour time slider, schedule by zone with conflict bands, live alerts, conflicts ahead, a planning check, and demo controls. |
 | **Issue panel** | Register an issue as a permit or work order, pick the Confluence procedure by title, approve, sign on, record locks, confirm a stop, sign off, and read the audit trail. |
 | **Jira admin page** | Site timezone, escalation time, shift lead, the building-signal secret, and versioned rule severities. |
-| **Confluence macro** | *PermitLock site status* lists every live permit and its state, for shift briefings. |
+| **Confluence macro** | *PermitLock site status* is a live shift-handover sheet: every live job with its holder, end time, locks, why it was pulled and any handover note, with stops nobody has confirmed flagged at the top. |
 | **JQL** | `issue.property[permitlock].state = SUSPENDED` and `issue in permitConflicts("KAN-8")`. |
 | **Rovo agent** | "PermitLock Safety" answers questions such as "Is Data Hall 1 safe for hot work this afternoon?", suggests a safe window, and can file a permit request for you. It cannot approve one. |
 | **MCP** | The read-only actions are exposed through `rovo:mcp`. [`skills/permitlock/SKILL.md`](skills/permitlock/SKILL.md) tells external agents (Claude, Cursor) how to use them. |
@@ -60,7 +60,7 @@ npm --prefix static/app install
 npm run demo
 ```
 
-Open http://localhost:5178. This runs the same UI and the same service in the browser, against a simulated site with a clock you can fast-forward and a procedure you can revise.
+Open http://localhost:5178. `#status` previews the Confluence macro and `#admin` the settings page. This runs the same UI and the same service in the browser, against a simulated site with a clock you can fast-forward and a procedure you can revise.
 
 ## How it works
 
@@ -86,7 +86,7 @@ Design notes and trade-offs are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md
 npm test
 ```
 
-47 tests cover the engine and the service end to end. They include sign-on and the start guard, equipment links, rule versions, building signals, the sign-off record, timezone conversion across DST, live revocation, alerts delivered exactly once across repeated monitor runs, a future suspension driven by a booking two days ahead, SOP drift, re-approval after a conflict clears, order-independence of the monitor, approval permissions, and the demo refusing to wipe real data.
+49 tests cover the engine and the service end to end. They include sign-on and the start guard, equipment links, rule versions, building signals, the sign-off record, timezone conversion across DST, live revocation, alerts delivered exactly once across repeated monitor runs, a future suspension driven by a booking two days ahead, SOP drift, re-approval after a conflict clears, order-independence of the monitor, approval permissions, and the demo refusing to wipe real data.
 
 ## Deploy
 

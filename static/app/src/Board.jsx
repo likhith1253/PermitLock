@@ -133,7 +133,7 @@ export default function Board() {
               <h3>Site at {offsetH === 0 ? 'this moment' : when(data.at, data.now)}</h3>
               <Legend />
             </div>
-            <ZoneMap data={data} onPick={(key) => setSelected(key)} />
+            <div className="map-scroll"><ZoneMap data={data} onPick={(key) => setSelected(key)} /></div>
             <div className="slider">
               <input type="range" min={0} max={72} step={1} value={offsetH} onChange={(e) => setOffsetH(Number(e.target.value))} aria-label="View the site at a future time" />
               <div className="slider-labels">
@@ -167,7 +167,7 @@ export default function Board() {
               <h3>Schedule by zone</h3>
               <span className="muted small">Shaded bands are conflicts. Click any bar for details.</span>
             </div>
-            <Timeline data={data} at={data.at} onPick={(key) => setSelected(key)} />
+            <div className="timeline-scroll"><Timeline data={data} at={data.at} onPick={(key) => setSelected(key)} /></div>
           </section>
 
           <section className="card conflicts-card">
@@ -221,6 +221,7 @@ export default function Board() {
             </div>
             {isDemo() && <DemoClock busy={busy} run={run} />}
             <button className="link small" disabled={!!busy} onClick={() => run('seed', () => call('seedDemo'))}>Reset demo data</button>
+            {isDemo() && <> · <a className="small" href="#status">Confluence shift handover macro</a> · <a className="small" href="#admin">Settings page</a></>}
           </section>}
         </div>
       )}
