@@ -108,3 +108,18 @@ Side effects for `SUSPENDED`: comment on the permit (stop-work notice with reaso
 3. Forge adapters, manifest, resolver, triggers, actions.
 4. React UI: board, panel; local demo shim.
 5. Rovo prompt, MCP, SKILL.md, README.
+
+## Changes after design review
+
+A design review of this document raised eight issues. What changed in the build:
+
+| Issue | Resolution |
+|---|---|
+| Edits in Jira are not seen | Schedule, zone and hazard are edited from the PermitLock panel, which is the only editor. Issue events still re-run the monitor; a resolved Jira issue ends its work order; deleted issues are removed. |
+| Concurrent runs overwrite each other | Records carry `rev`; writes check it and skip if stale. Side effects are claimed with an `fx:<eventId>` key, so alerts and comments go out once. |
+| Suspension depends on order | Every permit is judged against the same snapshot. A changed permit goes back to `requested`, so only new or moved work can pull an untouched permit. Tested. |
+| App writes retrigger the monitor | Triggers use `ignoreSelf: true`; the monitor is idempotent either way. |
+| One `alerts` key | One key per alert: `alert:<inverted time>:<id>`. |
+| SOP checks are noisy | Only distinct page ids are fetched. A 404 suspends; any other error marks the permit `SOP unverified` without suspending. |
+| Stale acknowledgements | Conflict ids include the other job's zone and window, so moving it raises a new warning. |
+| Permits stuck after the conflict ends | Evaluation only looks at the part of the window still ahead, and work orders end automatically at their end time. The board and panel run the monitor when they load, so status never lags. |
