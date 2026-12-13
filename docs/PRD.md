@@ -68,9 +68,9 @@ What is **not** the innovation: permit approval forms, or having a SIMOPS matrix
 
 ## 6. Key user journey (the demo)
 
-1. Tomasz requests a hot-work permit in Data Hall 1, today 10:00–16:00. Verdict: CLEAR. Freya (shift lead) approves it. At 10:00 it becomes active.
+1. Scotty requests a hot-work permit in Data Hall 1, today 10:00–16:00. Verdict: CLEAR. Picard (shift lead) approves it. At 10:00 it becomes active.
 2. At 12:00 the fire team opens a work order: "Isolate pre-action sprinkler zone DH1 for valve replacement, 12:30–15:00".
-3. PermitLock re-evaluates: hot work + fire-suppression impairment, same zone, overlapping windows → BLOCK. Tomasz's active permit is **suspended**, the zone turns red on the map, a stop-work comment lands on the permit and Tomasz and Freya are notified.
+3. PermitLock re-evaluates: hot work + fire-suppression impairment, same zone, overlapping windows → BLOCK. Scotty's active permit is **suspended**, the zone turns red on the map, a stop-work comment lands on the permit and Scotty and Picard are notified.
 4. Meanwhile a planner schedules generator load-bank testing for Thursday 16:00. PermitLock flags it against the chiller shutdown approved for Thursday 14:00–18:00, three days ahead.
 5. The site manager asks Rovo: "Is it safe to do electrical work on PDU-A3 this afternoon?" Rovo answers from the engine, with reasons and issue keys.
 

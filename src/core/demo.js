@@ -16,41 +16,41 @@ function anchors(now, timeZone = 'UTC') {
 }
 
 export const DEMO_PEOPLE = {
-  tomasz: { id: 'demo:tomasz', name: 'Tomasz Wróbel (Electrical contractor)' },
-  ines: { id: 'demo:ines', name: 'Inês Carvalho (Critical facilities engineer)' },
-  freya: { id: 'demo:freya', name: 'Freya Lindqvist (Shift lead, safety authority)' },
-  kwabena: { id: 'demo:kwabena', name: 'Kwabena Mensah (Mechanical)' },
-  aoife: { id: 'demo:aoife', name: 'Aoife Brennan (Fire and life safety)' },
-  matteo: { id: 'demo:matteo', name: 'Matteo Russo (Night shift electrician)' },
-  yusuf: { id: 'demo:yusuf', name: 'Yusuf Demir (Fuel and logistics)' },
+  scotty: { id: 'demo:scotty', name: "Montgomery Scott (Electrical contractor)" },
+  geordi: { id: 'demo:geordi', name: "Geordi La Forge (Critical facilities engineer)" },
+  picard: { id: 'demo:picard', name: "Jean-Luc Picard (Shift lead, safety authority)" },
+  obrien: { id: 'demo:obrien', name: "Miles O'Brien (Mechanical)" },
+  worf: { id: 'demo:worf', name: "Worf (Fire and life safety)" },
+  torres: { id: 'demo:torres', name: "B'Elanna Torres (Night shift electrician)" },
+  quark: { id: 'demo:quark', name: "Quark (Fuel and logistics)" },
 };
 
 /** Baseline: a normal working day. Everything approved is clear; one request is blocked on purpose. */
 export function demoBaseline(now, timeZone) {
   const { hour, day } = anchors(now, timeZone);
-  const { tomasz, ines, freya, kwabena, matteo, yusuf } = DEMO_PEOPLE;
+  const { scotty, geordi, picard, obrien, torres, quark } = DEMO_PEOPLE;
   return [
     { ref: 'crah', kind: 'permit', hazard: 'WORK_AT_HEIGHT', zoneId: 'MER', equipmentId: 'CRAH-2', start: iso(hour - 7 * H), end: iso(hour - 4 * H),
-      summary: 'Replace fan module on CRAH-2', requester: kwabena, approver: freya, signOn: true, close: 'Fan module swapped, guards back on, area clear' },
+      summary: 'Replace fan module on CRAH-2', requester: obrien, approver: picard, signOn: true, close: 'Fan module swapped, guards back on, area clear' },
     { ref: 'hotwork', kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: iso(hour - H), end: iso(hour + 5 * H),
-      summary: 'Weld cable-tray support brackets, row C', requester: tomasz, approver: freya, sop: 'hot-work', signOn: true,
-      handover: { to: matteo, note: 'Row C brackets 1-6 welded. Fire watch posted until 30 min after last cut. Extinguisher at C7.' } },
+      summary: 'Weld cable-tray support brackets, row C', requester: scotty, approver: picard, sop: 'hot-work', signOn: true,
+      handover: { to: torres, note: 'Row C brackets 1-6 welded. Fire watch posted until 30 min after last cut. Extinguisher at C7.' } },
     { ref: 'loto', kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'DH1', equipmentId: 'PDU-A3', start: iso(hour - H), end: iso(hour + 4 * H),
-      summary: 'Isolate PDU-A3 for breaker replacement', requester: ines, approver: freya, signOn: true, locks: 'Breaker CB-7 locked off, lock L-112' },
+      summary: 'Isolate PDU-A3 for breaker replacement', requester: geordi, approver: picard, signOn: true, locks: 'Breaker CB-7 locked off, lock L-112' },
     { ref: 'chiller', kind: 'permit', hazard: 'COOLING_SHUTDOWN', zoneId: 'CHL', equipmentId: 'CH-2', start: iso(day(2, 14)), end: iso(day(2, 18)),
-      summary: 'Chiller CH-2 compressor overhaul', requester: kwabena, approver: freya },
+      summary: 'Chiller CH-2 compressor overhaul', requester: obrien, approver: picard },
     { ref: 'height', kind: 'permit', hazard: 'WORK_AT_HEIGHT', zoneId: 'LOAD', start: iso(day(1, 7)), end: iso(day(1, 10)),
-      summary: 'Replace high-bay lighting, Loading Bay', requester: tomasz, approver: freya },
+      summary: 'Replace high-bay lighting, Loading Bay', requester: scotty, approver: picard },
     { ref: 'battery', kind: 'permit', hazard: 'BATTERY_WORK', zoneId: 'UPS', start: iso(day(1, 9)), end: iso(day(1, 12)),
-      summary: 'Replace VRLA battery string 4 on UPS-1', equipmentId: 'UPS-1', requester: tomasz },
+      summary: 'Replace VRLA battery string 4 on UPS-1', equipmentId: 'UPS-1', requester: scotty },
     { ref: 'bund', kind: 'permit', hazard: 'HOT_WORK', zoneId: 'FUEL', start: iso(day(1, 10)), end: iso(day(1, 13)),
-      summary: 'Weld repair to bund access ladder, FT-1', requester: kwabena },
+      summary: 'Weld repair to bund access ladder, FT-1', requester: obrien },
     { ref: 'diesel', kind: 'workorder', hazard: 'FUEL_TRANSFER', zoneId: 'FUEL', start: iso(day(1, 11)), end: iso(day(1, 12)),
-      summary: 'Diesel delivery, 30,000 L to FT-1', requester: yusuf },
+      summary: 'Diesel delivery, 30,000 L to FT-1', requester: quark },
     { ref: 'scan', kind: 'workorder', hazard: 'INSPECTION', zoneId: 'DH2', start: iso(hour), end: iso(hour + 2 * H),
-      summary: 'Quarterly thermal scan, Data Hall 2', requester: ines },
+      summary: 'Quarterly thermal scan, Data Hall 2', requester: geordi },
     { ref: 'refrigerant', kind: 'workorder', hazard: 'REFRIGERANT_WORK', zoneId: 'ROOF', start: iso(day(1, 13)), end: iso(day(1, 15)),
-      summary: 'Top up refrigerant on dry cooler DC-3', requester: kwabena },
+      summary: 'Top up refrigerant on dry cooler DC-3', requester: obrien },
   ];
 }
 
@@ -65,7 +65,7 @@ export const DEMO_EVENTS = {
     build: (now) => {
       const { t } = anchors(now);
       return { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'MER', equipmentId: 'PA-DH1', start: iso(t + 0.5 * H), end: iso(t + 3 * H),
-        summary: 'Isolate pre-action sprinkler zone DH1-PA2 for valve replacement', requester: DEMO_PEOPLE.aoife };
+        summary: 'Isolate pre-action sprinkler zone DH1-PA2 for valve replacement', requester: DEMO_PEOPLE.worf };
     },
   },
   generator: {
@@ -74,7 +74,7 @@ export const DEMO_EVENTS = {
     build: (now, timeZone) => {
       const { day } = anchors(now, timeZone);
       return { kind: 'workorder', hazard: 'GENERATOR_TEST', zoneId: 'GEN', equipmentId: 'GEN-1', start: iso(day(2, 16)), end: iso(day(2, 17)),
-        summary: 'Monthly generator load-bank test, GEN-1', requester: DEMO_PEOPLE.ines };
+        summary: 'Monthly generator load-bank test, GEN-1', requester: DEMO_PEOPLE.geordi };
     },
   },
   energise: {
@@ -83,7 +83,7 @@ export const DEMO_EVENTS = {
     build: (now) => {
       const { hour } = anchors(now);
       return { kind: 'workorder', hazard: 'ENERGISATION', zoneId: 'ERA', equipmentId: 'BW-4', start: iso(hour + 2 * H), end: iso(hour + 3 * H),
-        summary: 'Re-energise busway BW-4 after maintenance', requester: DEMO_PEOPLE.tomasz };
+        summary: 'Re-energise busway BW-4 after maintenance', requester: DEMO_PEOPLE.scotty };
     },
   },
 };
