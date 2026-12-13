@@ -28,7 +28,8 @@ modules:
   rovo:agent:
     - key: permitlock-agent
       name: PermitLock Safety
-      description: Answers site safety questions from PermitLock's live permit and conflict data.
+      description: Answers site safety questions from PermitLock's live permit and
+        conflict data.
       icon: resource:main;logo.svg
       prompt: |
         You are PermitLock Safety, an assistant for data-centre and facilities permit-to-work.
@@ -57,7 +58,9 @@ modules:
       name: Check zone safety
       function: action-check-zone
       actionVerb: GET
-      description: Checks whether a type of work can safely happen in a site zone during a time window. Returns CLEAR, WARN or BLOCK with every conflicting permit or work order, the reason and the safety standard.
+      description: Checks whether a type of work can safely happen in a site zone
+        during a time window. Returns CLEAR, WARN or BLOCK with every
+        conflicting permit or work order, the reason and the safety standard.
       inputs:
         zone:
           title: Zone id
@@ -68,7 +71,8 @@ modules:
           title: Hazard type
           type: string
           required: true
-          description: Hazard type id from list-site-model, for example HOT_WORK or ELECTRICAL_LOTO.
+          description: Hazard type id from list-site-model, for example HOT_WORK or
+            ELECTRICAL_LOTO.
         start:
           title: Start time
           type: string
@@ -83,7 +87,8 @@ modules:
       name: Get permit status
       function: action-permit-status
       actionVerb: GET
-      description: Returns the live status of a permit or work order by Jira issue key, including its verdict, conflicts and why it was suspended.
+      description: Returns the live status of a permit or work order by Jira issue
+        key, including its verdict, conflicts and why it was suspended.
       inputs:
         issueKey:
           title: Issue key
@@ -94,7 +99,8 @@ modules:
       name: List site alerts
       function: action-list-alerts
       actionVerb: GET
-      description: Lists recent PermitLock alerts, newest first, including permit suspensions (stop-work), new warnings, activations and expiries.
+      description: Lists recent PermitLock alerts, newest first, including permit
+        suspensions (stop-work), new warnings, activations and expiries.
       inputs:
         limit:
           title: Limit
@@ -103,9 +109,10 @@ modules:
           description: How many alerts to return (default 10, max 30).
     - key: list-upcoming-conflicts
       name: List upcoming conflicts
-      function: action-upcoming-conflicts
+      function: action-upcoming
       actionVerb: GET
-      description: Lists SIMOPS conflicts between scheduled work in the coming hours, ordered by when they start.
+      description: Lists SIMOPS conflicts between scheduled work in the coming hours,
+        ordered by when they start.
       inputs:
         hours:
           title: Hours ahead
@@ -116,7 +123,8 @@ modules:
       name: List site model
       function: action-site-model
       actionVerb: GET
-      description: Lists the site's zones, which zones are adjacent, and the hazard types PermitLock understands.
+      description: Lists the site's zones, which zones are adjacent, and the hazard
+        types PermitLock understands.
       inputs:
         filter:
           title: Filter
@@ -145,7 +153,7 @@ modules:
       handler: index.actionPermitStatus
     - key: action-list-alerts
       handler: index.actionListAlerts
-    - key: action-upcoming-conflicts
+    - key: action-upcoming
       handler: index.actionUpcomingConflicts
     - key: action-site-model
       handler: index.actionSiteModel
@@ -155,7 +163,7 @@ resources:
 app:
   runtime:
     name: nodejs22.x
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/f4582186-d5f8-429e-89bc-d4e1a99f09ab
 permissions:
   scopes:
     - storage:app

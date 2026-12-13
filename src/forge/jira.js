@@ -1,9 +1,9 @@
-import api, { route } from '@forge/api';
+import { asApp, asUser, route } from '@forge/api';
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
 async function call(method, path, body) {
-  const res = await api.asApp().requestJira(path, { method, headers: JSON_HEADERS, body: body ? JSON.stringify(body) : undefined });
+  const res = await asApp().requestJira(path, { method, headers: JSON_HEADERS, body: body ? JSON.stringify(body) : undefined });
   if (!res.ok) throw new Error(`Jira ${method} failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
   return res.status === 204 ? null : res.json().catch(() => null);
 }
@@ -22,11 +22,11 @@ export function forgeJira() {
   return {
     // Runs as the signed-in user: Jira itself decides what they can see.
     async canAccess(key, user, action) {
-      const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=project`, { headers: { Accept: 'application/json' } });
+      const res = await asUser().requestJira(route`/rest/api/3/issue/${key}?fields=project`, { headers: { Accept: 'application/json' } });
       if (!res.ok) return false;
       if (action !== 'approve') return true;
       const projectKey = (await res.json()).fields.project.key;
-      const perm = await api.asUser().requestJira(route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS`, { headers: { Accept: 'application/json' } });
+      const perm = await asUser().requestJira(route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS`, { headers: { Accept: 'application/json' } });
       return perm.ok && !!(await perm.json()).permissions?.ADMINISTER_PROJECTS?.havePermission;
     },
     async getIssueSummary(key) {
@@ -63,7 +63,7 @@ export function forgeJira() {
       return created.key;
     },
     async getPageVersion(pageId) {
-      const res = await api.asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}`, { headers: { Accept: 'application/json' } });
+      const res = await asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}`, { headers: { Accept: 'application/json' } });
       if (res.status === 404) return { missing: true };
       if (!res.ok) return { error: true };
       const page = await res.json();

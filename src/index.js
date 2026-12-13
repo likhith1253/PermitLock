@@ -1,4 +1,4 @@
-import Resolver from '@forge/resolver';
+import * as resolverPkg from '@forge/resolver';
 import { createService, ServiceError } from './core/service.js';
 import { HAZARDS } from './core/catalog.js';
 import { forgeStore } from './forge/store.js';
@@ -18,6 +18,8 @@ const safe = (fn) => async (req) => {
   }
 };
 
+// @forge/resolver is CommonJS; its class lands on .default or .default.default depending on the bundler.
+const Resolver = resolverPkg.default?.default || resolverPkg.default;
 const resolver = new Resolver();
 // shortcut: the board and Rovo/MCP show all registered work site-wide, because a safety board
 // needs the whole picture; filter by project permission if a site mixes confidential projects.
