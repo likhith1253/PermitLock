@@ -6,6 +6,36 @@ const H = 3600_000;
 const RANGE_BACK = 6 * H;
 const RANGE_AHEAD = 72 * H;
 
+// What each person should act on first: unconfirmed stops (everyone), their own permits, then approvals.
+function NeedsYou({ items, me, now, open }) {
+  const inWindow = (i) => ms(i.start) <= ms(now) && ms(now) < ms(i.end);
+  const groups = [
+    ['Stop not confirmed', 'danger', items.filter((i) => i.status === 'suspended' && i.suspension?.stopConfirmed === false)],
+    ['Your permits: sign on now', '', items.filter((i) => i.requestedBy === me && i.status === 'approved' && inWindow(i))],
+    ['Your permits: signed on', '', items.filter((i) => i.requestedBy === me && i.status === 'active')],
+    ['Awaiting approval', '', items.filter((i) => i.kind === 'permit' && i.status === 'requested' && i.requestedBy !== me)],
+  ].filter(([, , list]) => list.length);
+  if (!groups.length) return null;
+  return (
+    <section className="card needs-you" aria-label="Needs you">
+      <h3>Needs you</h3>
+      {groups.map(([title, tone, list]) => (
+        <div key={title} className={`needs-group ${tone}`}>
+          <h4>{title} ({list.length})</h4>
+          <ul>
+            {list.map((i) => (
+              <li key={i.key}>
+                <button className="link" onClick={() => open(i.key)}>{i.key}</button> {i.summary}
+                <span className="muted small"> · {i.zoneName} · {windowText(i, now)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 const ALERT_TITLE = {
   NEW_WARNING: 'New warning', ACTIVATED: 'Permit active', EXPIRED: 'Permit expired', SOP_UNVERIFIED: 'Check the procedure',
   ESCALATED: 'Stop not confirmed', OVERRUN: 'Work overran', WINDOW_OPEN: 'Ready to sign on', SIGNED_OFF: 'Signed off, record filed',
@@ -74,17 +104,15 @@ export default function Board() {
           <img src="./logo.svg" alt="" width="28" height="28" />
           <div>
             <h1>PermitLock</h1>
-            <div className="muted small">{data.site.name} · <span className="pulse" /> monitoring live · last check {time(data.now)} · times in {data.timezone || "local time"}</div>
+            <div className="muted small">{data.site.name} · monitoring live · last check {time(data.now)} · times in {data.timezone || "local time"}</div>
           </div>
         </div>
-        <div className="stats">
-          <Stat n={stats.active} label="active permits" />
-          <Stat n={stats.approved} label="approved, upcoming" />
-          <Stat n={stats.pending} label="awaiting approval" />
-          <Stat n={stats.suspended} label="suspended" tone={stats.suspended ? 'danger' : ''} />
-          <Stat n={stats.conflicts} label="live conflicts" tone={stats.conflicts ? 'warn' : ''} />
-        </div>
+        <p className="muted small summary-line">
+          {stats.active} signed on · {stats.approved} ready · {stats.pending} awaiting approval · {stats.suspended} pulled · {stats.conflicts} conflicts ahead
+        </p>
       </header>
+
+      <NeedsYou items={live} me={data.me} now={data.now} open={setSelected} />
 
       {err && <div className="error">{err}</div>}
 
@@ -207,9 +235,6 @@ export default function Board() {
   );
 }
 
-function Stat({ n, label, tone }) {
-  return <div className={`stat ${tone || ''}`}><strong>{n}</strong><span>{label}</span></div>;
-}
 
 function DemoButton({ id, title, sub, busy, run }) {
   return (

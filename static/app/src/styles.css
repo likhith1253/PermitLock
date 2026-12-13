@@ -181,3 +181,8 @@ button.big { padding: 10px 16px; font-size: 15px; font-weight: 700; }
 .state-SUSPENDED .state-pill { background: var(--red, #c9372c); color: #fff; }
 .state-LOCKS-APPLIED .state-pill { background: #f5a623; }
 .sop-matches { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; }
+.needs-you { margin: 12px 0; }
+.needs-you h4 { margin: 8px 0 4px; font-size: 13px; }
+.needs-you ul { margin: 0; padding-left: 18px; }
+.needs-group.danger h4 { color: var(--red, #c9372c); }
+.summary-line { margin: 6px 0 0; }
