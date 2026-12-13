@@ -444,3 +444,17 @@ test('SIGNAL: a fire-panel impairment pulls hot work, repeats upsert, and cleare
   assert.deepEqual(await t.svc.signal({ source: 'Fire panel', target: 'PA-DH1', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', cleared: true }), { key: first.key, status: 'cleared' });
   assert.equal((await t.svc.activities()).filter((a) => a.signal).length, 0);
 });
+
+test('PACK: signing off a permit files its full record on the issue, once', async () => {
+  const t = setup();
+  const key = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH2', start: t.at(0), end: t.at(4) }, ravi);
+  await t.svc.approve(key, priya);
+  await t.svc.signOn(key, ravi);
+  await t.svc.close(key, ravi, 'Area checked, fire watch done');
+  const packs = t.jira.issues.get(key).comments.filter((c) => c.startsWith('🗂'));
+  assert.equal(packs.length, 1);
+  for (const want of ['Approved by: Priya', 'SIGNED_ON', 'SIGNED_OFF', 'fire watch done']) assert.ok(packs[0].includes(want), want);
+  await t.svc.monitor();
+  assert.equal(t.jira.issues.get(key).comments.filter((c) => c.startsWith('🗂')).length, 1);
+});

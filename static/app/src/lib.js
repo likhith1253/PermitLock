@@ -1,4 +1,8 @@
 import { invoke } from '@forge/bridge';
+import { toZoneInput, fromZoneInput, sameDayIn } from './tz.js';
+
+// The site's timezone, sent by the server with board and issue data. Undefined = the browser's own.
+let siteZone;
 
 export async function call(name, payload) {
   const res = await invoke(name, payload);
@@ -7,29 +11,26 @@ export async function call(name, payload) {
     err.code = res.code;
     throw err;
   }
+  if (res && typeof res.timezone === 'string') siteZone = res.timezone;
   return res;
 }
 
 export const isDemo = () => typeof window !== 'undefined' && !!window.__permitlockDemo;
 
-const fmt = (opts) => new Intl.DateTimeFormat(undefined, opts);
-const timeF = fmt({ hour: '2-digit', minute: '2-digit' });
-const dayF = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
+const fmt = (opts) => new Intl.DateTimeFormat(undefined, { ...opts, timeZone: siteZone });
 
 export const ms = (iso) => new Date(iso).getTime();
-export const time = (iso) => timeF.format(new Date(iso));
-export const day = (iso) => dayF.format(new Date(iso));
+export const time = (iso) => fmt({ hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+export const day = (iso) => fmt({ weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(iso));
+const zoneOk = () => !!siteZone;
+const sameDay = (a, b) => (zoneOk() ? sameDayIn(a, b, siteZone) : new Date(a).toDateString() === new Date(b).toDateString());
 
 export function when(iso, nowIso) {
-  const d = new Date(iso);
-  const n = new Date(nowIso || Date.now());
-  const sameDay = d.toDateString() === n.toDateString();
-  return sameDay ? `Today ${time(iso)}` : `${day(iso)} ${time(iso)}`;
+  return sameDay(iso, nowIso || Date.now()) ? `Today ${time(iso)}` : `${day(iso)} ${time(iso)}`;
 }
 
 export function windowText(a, nowIso) {
-  const sameDay = new Date(a.start).toDateString() === new Date(a.end).toDateString();
-  return `${when(a.start, nowIso)} – ${sameDay ? time(a.end) : when(a.end, nowIso)}`;
+  return `${when(a.start, nowIso)} – ${sameDay(a.start, a.end) ? time(a.end) : when(a.end, nowIso)}`;
 }
 
 export function ago(iso, nowIso) {
@@ -48,10 +49,7 @@ export const STATUS_LABEL = {
 const EDGE_TEXT = { feeds: 'electrically upstream', cools: 'its cooling', protects: 'its fire protection' };
 export const relationText = (r, c = {}) => (r === 'same' ? 'same zone' : r === 'adjacent' ? 'adjacent zone' : r === 'dependent' ? `connected: ${EDGE_TEXT[c.edge] || c.edge}` : 'elsewhere on site');
 
-// <input type="datetime-local"> works in local time without seconds.
-export function toLocalInput(iso) {
-  const d = new Date(iso);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-export const fromLocalInput = (v) => new Date(v).toISOString();
+// <input type="datetime-local"> is wall time without seconds: read and write it in site time.
+export const zoneName = () => siteZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+export const toLocalInput = (iso) => toZoneInput(iso, zoneName());
+export const fromLocalInput = (v) => fromZoneInput(v, zoneName());

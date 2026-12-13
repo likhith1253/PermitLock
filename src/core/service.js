@@ -183,6 +183,9 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       const body = `🚨 PermitLock: STOP WORK on ${event.key} has not been confirmed after ${event.minutes} minutes. Someone must check the work area now.`;
       await attempt('comment', () => jira.comment(event.key, body));
       await attempt('notify', () => jira.notify(event.key, `ESCALATION: STOP WORK on ${event.key} not confirmed`, body, conf.shiftLead ? [conf.shiftLead] : []));
+    } else if (event.type === 'SIGNED_OFF') {
+      const r = rec || (await read(event.key));
+      if (r) await attempt('comment', () => jira.comment(event.key, permitPack(r)));
     } else if (event.type === 'OVERRUN') {
       await attempt('comment', () => jira.comment(event.key, `⏱ PermitLock: ${event.message}`));
     }
@@ -265,7 +268,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     await monitorIfStale();
     const { acts, s, rules } = await snapshot();
     const rec = acts.find((a) => a.key === key) || (await store.get(`arch:${key}`));
-    return redact({ registered: !!rec, activity: rec ? describe(rec, acts, s, clock(), rules) : null, site: s, hazards: HAZARDS, now: clock() }, user);
+    return redact({ registered: !!rec, activity: rec ? describe(rec, acts, s, clock(), rules) : null, site: s, hazards: HAZARDS, now: clock(), timezone: (await settings()).timezone }, user);
   }
 
   async function register(key, input, user, { demo = false, fromJira = false } = {}) {
@@ -397,7 +400,32 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return { advisory: true, start: null, reason: 'No safe window in the next 14 days' };
   }
 
-  const close = (key, user, note) => transition(key, user, 'edit', async (rec) => life.close(rec, { by: user.id, byName: user.name || (await userName(user.id)), now: clock(), note }));
+  async function close(key, user, note) {
+    const out = await transition(key, user, 'edit', async (rec) => life.close(rec, { by: user.id, byName: user.name || (await userName(user.id)), now: clock(), note }));
+    const rec = await read(key);
+    if (rec?.kind === 'permit' && rec.status === 'closed') {
+      await enqueue({ id: `PACK:${key}:${rec.audit.at(-1)?.at || clock()}`, type: 'SIGNED_OFF', key, summary: rec.summary, at: clock() });
+      await flush({ [key]: rec });
+    }
+    return out;
+  }
+
+  /** The permit's whole story as plain text, kept on the Jira issue for audits. */
+  function permitPack(r) {
+    const h = HAZARDS[r.hazard]?.label || r.hazard;
+    return [
+      `🗂 PermitLock permit record: ${r.key}`,
+      `Work: ${h} in ${r.zoneId}${r.equipmentId ? ` on ${r.equipmentId}` : ''}`,
+      `Planned window: ${r.start} to ${r.end} (UTC)`,
+      `Requested by: ${r.requestedByName || r.requestedBy}`,
+      `Approved by: ${r.approvedByName || r.approvedBy || '—'}`,
+      r.sopPageId ? `Procedure: Confluence page ${r.sopPageId}, version ${r.sopVersion ?? 'unknown'} at approval` : 'Procedure: none recorded',
+      r.acknowledged?.length ? `Warnings acknowledged at approval: ${r.acknowledged.join(', ')}` : null,
+      '',
+      'Audit trail:',
+      ...(r.audit || []).map((x) => `• ${x.at}  ${x.action}  ${x.by}${x.note ? `: ${x.note}` : ''}`),
+    ].filter((l) => l !== null).join('\n');
+  }
   const cancel = (key, user, note) => transition(key, user, 'edit', async (rec) => life.cancel(rec, { by: user.id, byName: user.name || (await userName(user.id)), now: clock(), note }));
 
   /**
@@ -569,7 +597,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       }
     }
     upcoming.sort((x, y) => ms(x.window.start) - ms(y.window.start));
-    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: (await ruleSet()).rules, items, zones, upcoming, alerts: await alerts(), syncError: await store.get('syncError') }, user);
+    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: (await ruleSet()).rules, items, zones, upcoming, alerts: await alerts(), syncError: await store.get('syncError'), timezone: (await settings()).timezone }, user);
   }
 
   /** Create the demo scenario as real issues. Only over an empty store or earlier demo data. */

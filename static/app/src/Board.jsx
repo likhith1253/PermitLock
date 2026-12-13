@@ -6,6 +6,11 @@ const H = 3600_000;
 const RANGE_BACK = 6 * H;
 const RANGE_AHEAD = 72 * H;
 
+const ALERT_TITLE = {
+  NEW_WARNING: 'New warning', ACTIVATED: 'Permit active', EXPIRED: 'Permit expired', SOP_UNVERIFIED: 'Check the procedure',
+  ESCALATED: 'Stop not confirmed', OVERRUN: 'Work overran', WINDOW_OPEN: 'Ready to sign on', SIGNED_OFF: 'Signed off, record filed',
+};
+
 export default function Board() {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
@@ -69,7 +74,7 @@ export default function Board() {
           <img src="./logo.svg" alt="" width="28" height="28" />
           <div>
             <h1>PermitLock</h1>
-            <div className="muted small">{data.site.name} · <span className="pulse" /> monitoring live · last check {time(data.now)}</div>
+            <div className="muted small">{data.site.name} · <span className="pulse" /> monitoring live · last check {time(data.now)} · times in {data.timezone || "local time"}</div>
           </div>
         </div>
         <div className="stats">
@@ -117,7 +122,7 @@ export default function Board() {
               {data.alerts.map((a) => (
                 <li key={a.id} className={`alert a-${a.severity}`} onClick={() => setSelected(a.key)}>
                   <div className="alert-head">
-                    <strong>{a.type === 'SUSPENDED' ? (a.wasActive ? 'STOP WORK' : 'Permit pulled') : a.type === 'NEW_WARNING' ? 'New warning' : a.type === 'ACTIVATED' ? 'Permit active' : a.type === 'EXPIRED' ? 'Permit expired' : 'Check SOP'}</strong>
+                    <strong>{a.type === 'SUSPENDED' ? (a.wasActive ? 'STOP WORK' : 'Permit pulled') : ALERT_TITLE[a.type] || a.type}</strong>
                     <span className="muted small">{ago(a.at, data.now)}</span>
                   </div>
                   <div><strong>{a.key}</strong> {a.summary}</div>
