@@ -28,6 +28,40 @@ export function Status({ status }) {
   return <span className={`status s-${status}`}>{STATUS_LABEL[status] || status}</span>;
 }
 
+// Shift change: the holder names the next holder with a note; that person accepts at the work face.
+function Handover({ a, me, busy, act, now }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState([]);
+  const [to, setTo] = useState(null);
+  const [note, setNote] = useState('');
+  useEffect(() => { setOpen(false); setTo(null); setQuery(''); setNote(''); }, [a.handoverTo, a.signedOnBy]);
+  useEffect(() => {
+    if (query.trim().length < 2) return setFound([]);
+    const t = setTimeout(() => call('findUsers', { query }).then(setFound).catch(() => setFound([])), 300);
+    return () => clearTimeout(t);
+  }, [query]);
+  if (a.handoverTo) {
+    return (
+      <div className="banner lock" role="status">
+        <div className="banner-title">Handover to {a.handoverToName} waiting {when(a.handoverAt, now)}</div>
+        <div className="small">{a.signedOnByName} stays responsible until {a.handoverToName} accepts. Note: {a.handoverNote}</div>
+        {(a.handoverTo === me || isDemo()) && <button className="primary" disabled={busy} onClick={() => act('acceptHandover')}>Accept handover{isDemo() ? ` as ${a.handoverToName}` : ''}</button>}
+      </div>
+    );
+  }
+  if (!open) return <div className="muted small"><button className="link" onClick={() => setOpen(true)}>Hand over to next shift</button></div>;
+  return (
+    <div className="handover card-inset">
+      <label>Next holder <input value={to ? to.name : query} onChange={(e) => { setTo(null); setQuery(e.target.value); }} placeholder="Type a name" /></label>
+      {!to && found.length > 0 && <div className="sop-matches">{found.map((u) => <button type="button" className="link" key={u.id} onClick={() => setTo(u)}>{u.name}</button>)}</div>}
+      <label>Handover note <textarea rows="2" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is done, what is still live, what to watch" /></label>
+      <button className="primary" disabled={busy || !to || !note.trim()} onClick={() => act('handover', { to: to.id, toName: to.name, note })}>Offer handover</button>{' '}
+      <button onClick={() => setOpen(false)}>Cancel</button>
+    </div>
+  );
+}
+
 export function ConflictCard({ c, now, ack, onAck }) {
   return (
     <div className={`conflict c-${c.severity}${c.pending ? ' pending' : ''}`}>
@@ -238,6 +272,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
           <div className="small">This isolation counts as a hazard until the locks are removed, whatever the permit window says.</div>
         </div>
       )}
+      {isPermit && a.status === 'active' && <Handover a={a} me={data.me} busy={busy} act={act} now={now} />}
       {a.overrun && a.status === 'active' && <div className="banner warn">The permit window has passed and work is still signed on. Sign off or extend the permit.</div>}
       {a.causedSuspensionOf?.length > 0 && (
         <div className="banner warn">
@@ -255,6 +290,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
         <dt>Window</dt><dd>{windowText(a, now)}</dd>
         <dt>Requested by</dt><dd>{a.requestedByName}</dd>
         {isPermit && <><dt>Approved by</dt><dd>{a.approvedByName && a.status !== 'requested' ? a.approvedByName : '—'}</dd></>}
+        {isPermit && a.status === 'active' && a.signedOnByName && <><dt>Held by</dt><dd>{a.signedOnByName}</dd></>}
         {a.sopPageId && <><dt>Procedure</dt><dd>{a.sopPageId}{a.sopVersion != null && ` · v${a.sopVersion} at approval`}</dd></>}
       </dl>
 

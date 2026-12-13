@@ -70,6 +70,26 @@ export function signOn(permit, ctx) {
     { status: 'active', signedOnBy: ctx.by, signedOnByName: ctx.byName || ctx.by, signedOnAt: ctx.now });
 }
 
+/** Shift change: the holder names who takes over and what state the job is in. */
+export function offerHandover(permit, ctx) {
+  if (permit.status !== 'active') throw new LifecycleError('BAD_STATE', 'Only a signed-on permit can be handed over.');
+  if (ctx.by !== permit.signedOnBy) throw new LifecycleError('NOT_HOLDER', `Only the current holder (${permit.signedOnByName}) can hand this permit over.`);
+  if (!ctx.to || ctx.to === ctx.by) throw new LifecycleError('INVALID', 'Pick who takes over.');
+  if (ctx.to === permit.approvedBy) throw new LifecycleError('SELF_APPROVAL', 'The person who approved this permit cannot hold it.');
+  const note = String(ctx.note || '').trim();
+  if (!note) throw new LifecycleError('INVALID', 'Add a handover note: what is done, what is live, what to watch.');
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'HANDOVER_OFFERED', note: `To ${ctx.toName || ctx.to}: ${note.slice(0, 500)}` },
+    { handoverTo: ctx.to, handoverToName: ctx.toName || ctx.to, handoverNote: note.slice(0, 500), handoverAt: ctx.now });
+}
+
+/** The incoming holder accepts at the work face; until then the outgoing holder stays responsible. */
+export function acceptHandover(permit, ctx) {
+  if (!permit.handoverTo || permit.status !== 'active') throw new LifecycleError('BAD_STATE', 'No handover is waiting on this permit.');
+  if (ctx.by !== permit.handoverTo) throw new LifecycleError('NOT_HOLDER', `This handover is for ${permit.handoverToName}.`);
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'HANDED_OVER', note: `Took over from ${permit.signedOnByName}` },
+    { signedOnBy: ctx.by, signedOnByName: ctx.byName || ctx.by, handoverTo: null, handoverToName: null, handoverNote: null });
+}
+
 export function applyLocks(permit, ctx) {
   if (permit.status !== 'active') throw new LifecycleError('BAD_STATE', 'Sign on before applying locks or isolations.');
   if (permit.locks === 'applied') throw new LifecycleError('BAD_STATE', 'Locks are already recorded as applied.');

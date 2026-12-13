@@ -22,6 +22,7 @@ Most permit processes check for simultaneous-operations (SIMOPS) conflicts once,
 - **Isolations outlast suspension.** Suspending an active LOTO, impairment, cooling shutdown or confined-space permit stops the work, not the hazard. The locks are still on, so energising that room stays blocked until the permit is closed.
 - **Guard rails on approval.** Only administrators of the issue's Jira project can approve. Blocked permits cannot be approved. Warnings must each be acknowledged. Nobody approves their own permit. A permit whose procedure can't be read is not approved. Every transition goes into an append-only audit trail.
 - **Sign-on, locks and stop confirmation.** Approval makes a permit ready. Work starts only when the holder signs on inside the window, and Jira moves an issue back to To Do if someone starts it early. Isolation permits record when locks go on and come off. A pulled permit stays on the board as **Stop not confirmed** until the holder taps *Stopped and made safe*, and goes to the shift lead if nobody does.
+- **Shift handover.** The holder hands a signed-on permit to the next shift with a note. The named person accepts at the work face, and until then the outgoing holder stays responsible. The approver can't take it over.
 - **Equipment, not just rooms.** Work can name an asset: a PDU, a busway, a chiller, a pre-action valve. Power, cooling and fire-protection links mean switching on busway BW-4 pulls the isolation on PDU-A3 in another room.
 - **Building signals.** A fire panel or BMS can POST to a webtrigger guarded by a shared secret (`x-permitlock-secret`). An impaired zone or asset counts as a work order until the panel clears it.
 - **Next safe window.** For blocked work PermitLock suggests the earliest start with no blocking conflict. It is advice only: the permit is checked again at approval and sign-on.
@@ -85,7 +86,7 @@ Design notes and trade-offs are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md
 npm test
 ```
 
-41 tests cover the engine and the service end to end. They include sign-on and the start guard, equipment links, rule versions, building signals, the sign-off record, timezone conversion across DST, live revocation, alerts delivered exactly once across repeated monitor runs, a future suspension driven by a booking two days ahead, SOP drift, re-approval after a conflict clears, order-independence of the monitor, approval permissions, and the demo refusing to wipe real data.
+47 tests cover the engine and the service end to end. They include sign-on and the start guard, equipment links, rule versions, building signals, the sign-off record, timezone conversion across DST, live revocation, alerts delivered exactly once across repeated monitor runs, a future suspension driven by a booking two days ahead, SOP drift, re-approval after a conflict clears, order-independence of the monitor, approval permissions, and the demo refusing to wipe real data.
 
 ## Deploy
 

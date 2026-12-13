@@ -163,7 +163,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     const rec = byKey[event.key];
     // Issues the app created have no human reporter or watchers, so name the permit's own people.
     const real = (id) => typeof id === 'string' && id && !id.startsWith('demo:') && !['jira', 'system'].includes(id);
-    const people = [...new Set([rec?.requestedBy, rec?.approvedBy, conf.shiftLead].filter(real))];
+    const people = [...new Set([rec?.requestedBy, rec?.signedOnBy, rec?.approvedBy, conf.shiftLead].filter(real))];
     if (event.type === 'SUSPENDED') {
       const head = event.wasActive ? '⛔ STOP WORK — PermitLock suspended this permit while work was in progress.' : '⛔ PermitLock suspended this permit.';
       const tail = event.wasActive
@@ -185,7 +185,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       await attempt('notify', () => jira.notify(event.key, `ESCALATION: STOP WORK on ${event.key} not confirmed`, body, conf.shiftLead ? [conf.shiftLead] : []));
     } else if (event.type === 'SIGNED_OFF') {
       const r = rec || (await read(event.key));
-      if (r) await attempt('comment', () => jira.comment(event.key, permitPack(r)));
+      if (r) await attempt('comment', () => jira.comment(event.key, permitPack(r, conf.timezone)));
     } else if (event.type === 'OVERRUN') {
       await attempt('comment', () => jira.comment(event.key, `⏱ PermitLock: ${event.message}`));
     }
@@ -268,7 +268,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     await monitorIfStale();
     const { acts, s, rules } = await snapshot();
     const rec = acts.find((a) => a.key === key) || (await store.get(`arch:${key}`));
-    return redact({ registered: !!rec, activity: rec ? describe(rec, acts, s, clock(), rules) : null, site: s, hazards: HAZARDS, now: clock(), timezone: (await settings()).timezone }, user);
+    return redact({ registered: !!rec, activity: rec ? describe(rec, acts, s, clock(), rules) : null, site: s, hazards: HAZARDS, now: clock(), timezone: (await settings()).timezone, me: user?.id || null }, user);
   }
 
   async function register(key, input, user, { demo = false, fromJira = false } = {}) {
@@ -372,6 +372,8 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   }
   const applyLocks = (key, user, note) => transition(key, user, 'edit', async (rec) => life.applyLocks(rec, { ...(await who(user)), note }));
   const removeLocks = (key, user, note) => transition(key, user, 'edit', async (rec) => life.removeLocks(rec, { ...(await who(user)), note }));
+  const handover = (key, user, { to, toName, note } = {}) => transition(key, user, 'edit', async (rec) => life.offerHandover(rec, { ...(await who(user)), to, toName: toName || (to && (await userName(to))), note }));
+  const acceptHandover = (key, user) => transition(key, user, 'edit', async (rec) => life.acceptHandover(rec, await who(user)));
   const confirmStop = (key, user, note) => transition(key, user, 'edit', async (rec) => life.confirmStop(rec, { ...(await who(user)), note }));
 
   /**
@@ -415,19 +417,22 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   }
 
   /** The permit's whole story as plain text, kept on the Jira issue for audits. */
-  function permitPack(r) {
+  function permitPack(r, timeZone = 'UTC') {
     const h = HAZARDS[r.hazard]?.label || r.hazard;
+    const f = new Intl.DateTimeFormat('en-GB', { timeZone, dateStyle: 'medium', timeStyle: 'short' });
+    const t = (x) => f.format(new Date(x));
     return [
       `🗂 PermitLock permit record: ${r.key}`,
       `Work: ${h} in ${r.zoneId}${r.equipmentId ? ` on ${r.equipmentId}` : ''}`,
-      `Planned window: ${r.start} to ${r.end} (UTC)`,
+      `Planned window: ${t(r.start)} to ${t(r.end)} (${timeZone})`,
+      r.signedOnByName ? `Held by: ${r.signedOnByName}` : null,
       `Requested by: ${r.requestedByName || r.requestedBy}`,
       `Approved by: ${r.approvedByName || r.approvedBy || '—'}`,
       r.sopPageId ? `Procedure: Confluence page ${r.sopPageId}, version ${r.sopVersion ?? 'unknown'} at approval` : 'Procedure: none recorded',
       r.acknowledged?.length ? `Warnings acknowledged at approval: ${r.acknowledged.join(', ')}` : null,
       '',
       'Audit trail:',
-      ...(r.audit || []).map((x) => `• ${x.at}  ${x.action}  ${x.by}${x.note ? `: ${x.note}` : ''}`),
+      ...(r.audit || []).map((x) => `• ${t(x.at)}  ${x.action}  ${x.by}${x.note ? `: ${x.note}` : ''}`),
     ].filter((l) => l !== null).join('\n');
   }
   const cancel = (key, user, note) => transition(key, user, 'edit', async (rec) => life.cancel(rec, { by: user.id, byName: user.name || (await userName(user.id)), now: clock(), note }));
@@ -660,5 +665,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     await Promise.all((await activities()).filter((r) => !r.signal).map(mirror));
   }
 
-  return { resyncStates, signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  return { resyncStates, signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, handover, acceptHandover, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }

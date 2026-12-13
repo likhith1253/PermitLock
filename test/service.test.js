@@ -520,3 +520,31 @@ test('PACK: signing off a permit files its full record on the issue, once', asyn
   await t.svc.monitor();
   assert.equal(t.jira.issues.get(key).comments.filter((c) => c.startsWith('🗂')).length, 1);
 });
+
+test('HANDOVER: the outgoing holder offers, only the named person can accept, the approver cannot hold', async () => {
+  const t = setup();
+  const sam = { id: 'u:sam', name: 'Sam' };
+  const key = await activeHotWork(t); // ravi holds, priya approved
+  await assert.rejects(t.svc.handover(key, ravi, { to: priya.id, toName: 'Priya', note: 'x' }), /approved this permit/);
+  await assert.rejects(t.svc.handover(key, ravi, { to: sam.id, toName: 'Sam', note: '' }), /note/);
+  const v = await t.svc.handover(key, ravi, { to: sam.id, toName: 'Sam', note: 'Fire watch posted, cutting 60% done' });
+  assert.equal(v.activity.handoverTo, sam.id);
+  assert.equal(v.activity.status, 'active');
+  await assert.rejects(t.svc.acceptHandover(key, priya), /Sam/);
+  const done = await t.svc.acceptHandover(key, sam);
+  assert.equal(done.activity.signedOnBy, sam.id);
+  assert.equal(done.activity.handoverTo, null);
+  assert.deepEqual(done.activity.audit.slice(-2).map((x) => x.action), ['HANDOVER_OFFERED', 'HANDED_OVER']);
+});
+
+test('PACK: the permit record shows site time, not raw UTC', async () => {
+  const t = setup();
+  const key = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH2', start: t.at(0), end: t.at(4) }, ravi);
+  await t.svc.approve(key, priya);
+  await t.svc.signOn(key, ravi);
+  await t.svc.close(key, ravi, 'done');
+  const pack = t.jira.issues.get(key).comments.find((c) => c.startsWith('🗂'));
+  assert.ok(!/\d{4}-\d\d-\d\dT/.test(pack), pack);
+  assert.ok(pack.includes('Europe/London'));
+});

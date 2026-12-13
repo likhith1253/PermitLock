@@ -11,8 +11,9 @@ function NeedsYou({ items, me, now, open }) {
   const inWindow = (i) => ms(i.start) <= ms(now) && ms(now) < ms(i.end);
   const groups = [
     ['Stop not confirmed', 'danger', items.filter((i) => i.status === 'suspended' && i.suspension?.stopConfirmed === false)],
+    ['Handover for you to accept', '', items.filter((i) => i.handoverTo && i.handoverTo === me)],
     ['Your permits: sign on now', '', items.filter((i) => i.requestedBy === me && i.status === 'approved' && inWindow(i))],
-    ['Your permits: signed on', '', items.filter((i) => i.requestedBy === me && i.status === 'active')],
+    ['Your permits: signed on', '', items.filter((i) => (i.signedOnBy || i.requestedBy) === me && i.status === 'active')],
     ['Awaiting approval', '', items.filter((i) => i.kind === 'permit' && i.status === 'requested' && i.requestedBy !== me)],
   ].filter(([, , list]) => list.length);
   if (!groups.length) return null;
@@ -210,7 +211,7 @@ export default function Board() {
             ) : <p className="muted small">Pick a zone, a type of work and a window to see every conflict before you book it.</p>}
           </section>
 
-          <section className="card demo-card">
+          {(isDemo() || data.items.some((i) => i.demo)) && <section className="card demo-card">
             <div className="card-head"><h3>Demo: change the site after approval</h3></div>
             <p className="muted small">Each button creates a real work order. Watch PermitLock pull the affected permit.</p>
             <div className="demo-buttons">
@@ -220,7 +221,7 @@ export default function Board() {
             </div>
             {isDemo() && <DemoClock busy={busy} run={run} />}
             <button className="link small" disabled={!!busy} onClick={() => run('seed', () => call('seedDemo'))}>Reset demo data</button>
-          </section>
+          </section>}
         </div>
       )}
 

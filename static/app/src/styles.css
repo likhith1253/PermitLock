@@ -187,3 +187,5 @@ button.big { padding: 10px 16px; font-size: 15px; font-weight: 700; }
 .dep-WARN line { stroke: #b65c02; stroke-dasharray: 8 6; }
 .dep-head { fill: var(--red, #c9372c); }
 .dep-label { font-size: 15px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+.card-inset { border: 1px solid var(--border, #dfe1e6); border-radius: 8px; padding: 10px; display: grid; gap: 8px; margin: 8px 0; }
+.card-inset textarea { width: 100%; font: inherit; }

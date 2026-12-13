@@ -20,6 +20,9 @@ const handlers = {
   signOn: (p) => svc.signOn(p.key, you),
   applyLocks: (p) => svc.applyLocks(p.key, you, p.note),
   removeLocks: (p) => svc.removeLocks(p.key, you, p.note),
+  // The demo plays the people on site: the current holder offers, the named person accepts.
+  handover: async (p) => { const r = await svc.read(p.key); return svc.handover(p.key, { id: r.signedOnBy, name: r.signedOnByName }, p); },
+  acceptHandover: async (p) => { const r = await svc.read(p.key); return svc.acceptHandover(p.key, { id: r.handoverTo, name: r.handoverToName }); },
   confirmStop: (p) => svc.confirmStop(p.key, you, p.note),
   nextSafeWindow: (p) => svc.nextSafeWindow(p),
   checkZone: (p) => svc.checkZone(p),
