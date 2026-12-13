@@ -42,6 +42,9 @@ export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 }, approvers
     async startWork(key) {
       issue(key).status = 'In Progress';
     },
+    async unstartWork(key) {
+      issue(key).status = 'To Do';
+    },
     async holdWork(key) {
       issue(key).status = 'On hold';
     },

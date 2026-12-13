@@ -25,7 +25,7 @@ resolver.define('getBoard', safe(async ({ payload, context }) => {
   await learnFields().catch((e) => console.warn(`learn fields: ${e.message}`));
   return service().board(payload?.at, userOf(context));
 }));
-resolver.define('getIssue', safe(({ payload, context }) => service().getIssue(payload?.key || context.extension?.issue?.key, userOf(context))));
+resolver.define('getIssue', safe(async ({ payload, context }) => (await learnFields().catch(() => {}), service().getIssue(payload?.key || context.extension?.issue?.key, userOf(context)))));
 resolver.define('register', safe(({ payload, context }) => service().register(payload.key || context.extension?.issue?.key, payload.input, userOf(context))));
 resolver.define('approve', safe(({ payload, context }) => service().approve(payload.key, userOf(context), payload.acknowledge || [])));
 resolver.define('close', safe(({ payload, context }) => service().close(payload.key, userOf(context), payload.note)));
@@ -50,6 +50,10 @@ export async function onIssueEvent(event) {
     // Any issue with PermitLock fields (or zone-/hazard- labels) joins the site picture on its own.
     const work = await forgeJira().readWork(key).catch(async (e) => { console.warn(`read ${key}: ${e.message}`); await service().syncFailed(key, e); });
     if (work) await service().ingest(key, work).catch(async (e) => { console.warn(`ingest ${key}: ${e.message}`); await service().syncFailed(key, e); });
+  }
+  // Jira only runs the workflow validator if an admin adds it, so the trigger enforces sign-on as well.
+  if (key && event?.issue?.fields?.status?.statusCategory?.key === 'indeterminate') {
+    await service().guardStart(key).catch(async (e) => { console.warn(`guard ${key}: ${e.message}`); await service().syncFailed(key, e); });
   }
   if (key && event.eventType !== 'avi:jira:deleted:issue' && event?.issue?.fields?.status?.statusCategory?.key === 'done') {
     const rec = await forgeStore.get(`act:${key}`);

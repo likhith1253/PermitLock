@@ -277,14 +277,15 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     } catch {
       /* keep the summary we were given */
     }
+    const name = user.name || (await userName(user.id));
     let rec;
     if (!existing) {
       rec = {
         key, summary: summary || key, ...fields,
         status: input.kind === 'permit' ? 'requested' : 'scheduled',
-        requestedBy: user.id, requestedByName: user.name || (await userName(user.id)),
+        requestedBy: user.id, requestedByName: name,
         acknowledged: [], notified: [], suspension: null, createdAt: now, demo,
-        audit: [{ at: now, by: user.name || user.id, action: input.kind === 'permit' ? 'REQUESTED' : 'SCHEDULED', note: '' }],
+        audit: [{ at: now, by: name, action: input.kind === 'permit' ? 'REQUESTED' : 'SCHEDULED', note: '' }],
       };
     } else {
       if (existing.kind !== fields.kind) throw new ServiceError('INVALID', 'Cannot change between permit and work order.');
@@ -296,9 +297,9 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
         // stays: if locks are on, they are still on.
         if (existing.suspension?.stopConfirmed === false) throw new ServiceError('STOP_UNCONFIRMED', 'Confirm the stop-work order before changing this permit.');
         rec = { ...rec, status: 'requested', approvedBy: null, approvedAt: null, acknowledged: [], notified: [], suspension: null, windowOpen: false, overrun: false,
-          audit: [...existing.audit, { at: now, by: user.name || user.id, action: 'RESCHEDULED', note: 'Details changed; re-approval required' }] };
+          audit: [...existing.audit, { at: now, by: name, action: 'RESCHEDULED', note: 'Details changed; re-approval required' }] };
       } else if (moved) {
-        rec = { ...rec, audit: [...existing.audit, { at: now, by: user.name || user.id, action: 'UPDATED', note: 'Details changed' }] };
+        rec = { ...rec, audit: [...existing.audit, { at: now, by: name, action: 'UPDATED', note: 'Details changed' }] };
       }
     }
     await store.set(`act:${key}`, { ...rec, rev: (existing?.rev || 0) + 1 });
@@ -416,6 +417,15 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return register(key, { kind, hazard, zoneId, equipmentId, start, end, summary: f.summary, sopPageId: existing?.sopPageId }, { id: 'jira', name: 'Jira fields', system: true }, { fromJira: true });
   }
 
+  /** Jira status moved to "in progress": only a signed-on permit may be there; anything else goes back. */
+  async function guardStart(key) {
+    const rec = await read(key);
+    if (rec?.kind !== 'permit' || rec.status === 'active') return false;
+    await jira.unstartWork?.(key);
+    await jira.comment(key, `PermitLock moved this back: work cannot start until the permit holder signs on in the PermitLock panel (permit is ${stateOf(rec)}).`);
+    return true;
+  }
+
   /** Hypothetical check: "is zone X safe for hazard Y between A and B?" */
   async function checkZone({ zoneId, hazard, start, end }, user) {
     const s = await site();
@@ -510,5 +520,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return board(undefined, user);
   }
 
-  return { syncFailed, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  return { syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }

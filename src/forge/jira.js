@@ -76,6 +76,8 @@ export function forgeJira() {
     /** Move to the first "in progress" status the workflow offers. */
     startWork: (key) => transitionWhere(key, (t) => t.to?.statusCategory?.key === 'indeterminate'),
     /** Move to a hold status if the workflow has one; the flag and state field carry it otherwise. */
+    /** Send the issue back to a to-do status. */
+    unstartWork: (key) => transitionWhere(key, (t) => t.to?.statusCategory?.key === 'new'),
     holdWork: (key) => transitionWhere(key, (t) => /suspend|block|hold|stop/i.test(t.to?.name || t.name)),
     async statusCategory(statusId) {
       return (await call('GET', route`/rest/api/3/status/${statusId}`))?.statusCategory?.key || null;

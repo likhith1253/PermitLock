@@ -392,3 +392,14 @@ test('FIELDS: editing Work start/end in Jira moves the job; panel edits write th
   await t.svc.approve(p, priya);
   assert.equal(t.jira.issues.get(p).state, 'READY');
 });
+
+test('moving a permit to In Progress without sign-on is undone; a signed-on one stays', async () => {
+  const t = setup();
+  const key = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH2', start: t.at(0), end: t.at(4) }, ravi);
+  await t.svc.approve(key, priya);
+  assert.equal(await t.svc.guardStart(key), true);
+  assert.equal(t.jira.issues.get(key).status, 'To Do');
+  await t.svc.signOn(key, ravi);
+  assert.equal(await t.svc.guardStart(key), false);
+});
