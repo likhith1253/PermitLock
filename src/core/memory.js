@@ -1,0 +1,57 @@
+// In-memory store and fake Jira/Confluence for tests and the local demo.
+
+export function memoryStore(initial = {}) {
+  const data = new Map(Object.entries(initial));
+  const clone = (v) => (v === undefined ? undefined : structuredClone(v));
+  return {
+    get: async (k) => clone(data.get(k)),
+    set: async (k, v) => void data.set(k, clone(v)),
+    del: async (k) => void data.delete(k),
+    list: async (prefix) => [...data.keys()].filter((k) => k.startsWith(prefix)).sort().map((k) => ({ key: k, value: clone(data.get(k)) })),
+    dump: () => Object.fromEntries(data),
+  };
+}
+
+export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 } } = {}) {
+  let seq = 100;
+  const issues = new Map();
+  const pageVersions = new Map(Object.entries(pages));
+  const log = [];
+  const issue = (key) => {
+    if (!issues.has(key)) issues.set(key, { key, summary: key, comments: [], labels: [], notifications: [] });
+    return issues.get(key);
+  };
+  return {
+    issues,
+    log,
+    async createIssue({ summary }) {
+      const key = `${project}-${++seq}`;
+      issues.set(key, { key, summary, comments: [], labels: [], notifications: [] });
+      return key;
+    },
+    async getIssueSummary(key) {
+      return issues.get(key)?.summary || null;
+    },
+    async getUserName(id) {
+      return id;
+    },
+    async comment(key, text) {
+      issue(key).comments.push(text);
+      log.push({ type: 'comment', key, text });
+    },
+    async addLabel(key, label) {
+      const i = issue(key);
+      if (!i.labels.includes(label)) i.labels.push(label);
+    },
+    async notify(key, subject, text) {
+      issue(key).notifications.push({ subject, text });
+      log.push({ type: 'notify', key, subject });
+    },
+    async getPageVersion(id) {
+      return pageVersions.has(id) ? { version: pageVersions.get(id) } : { missing: true };
+    },
+    revisePage(id) {
+      pageVersions.set(id, (pageVersions.get(id) || 0) + 1);
+    },
+  };
+}

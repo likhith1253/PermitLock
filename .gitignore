@@ -1,0 +1,5 @@
+node_modules/
+static/app/build/
+static/app/dist/
+.env
+*.log

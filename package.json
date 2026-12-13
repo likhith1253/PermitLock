@@ -1,0 +1,22 @@
+{
+  "name": "permitlock",
+  "version": "1.0.0",
+  "description": "Continuous permit-to-work and SIMOPS conflict monitoring for Jira, built on Atlassian Forge.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/",
+    "build:ui": "npm --prefix static/app run build",
+    "demo": "npm --prefix static/app run demo",
+    "lint": "forge lint"
+  },
+  "dependencies": {
+    "@forge/api": "^5.0.0",
+    "@forge/kvs": "^1.0.0",
+    "@forge/resolver": "^1.6.0"
+  },
+  "devDependencies": {
+    "@forge/cli": "^11.0.0"
+  }
+}

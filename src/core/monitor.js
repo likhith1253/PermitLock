@@ -1,0 +1,88 @@
+import { evaluate, ms } from './engine.js';
+import * as life from './lifecycle.js';
+
+/**
+ * One pass of continuous monitoring. Pure: takes a snapshot, returns what changed.
+ * Every permit is judged against the same snapshot, so the result does not depend
+ * on iteration order.
+ *
+ * @param acts         all activity records (snapshot)
+ * @param site         site model
+ * @param now          ISO time
+ * @param sopStatus    { [pageId]: { version } | { missing: true } | { error: true } }
+ * @returns { changed: record[], events: event[] }
+ */
+export function runMonitor(acts, site, now, sopStatus = {}) {
+  const changed = [];
+  const events = [];
+  const t = ms(now);
+
+  for (const act of acts) {
+    if (act.kind === 'workorder') {
+      if (act.status === 'scheduled' && ms(act.end) <= t) {
+        changed.push({ ...act, status: 'done', audit: [...(act.audit || []), { at: now, by: 'PermitLock', action: 'ENDED', note: 'Scheduled window ended' }] });
+      }
+      continue;
+    }
+    if (act.status !== 'approved' && act.status !== 'active') continue;
+
+    const cycle = act.approvedAt || '';
+    const base = { key: act.key, summary: act.summary, zoneId: act.zoneId, at: now };
+
+    if (ms(act.end) <= t) {
+      changed.push(life.expire(act, now));
+      events.push({ ...base, id: `EXPIRED:${act.key}:${cycle}`, type: 'EXPIRED', severity: 'info', message: 'Permit window closed.' });
+      continue;
+    }
+
+    const { conflicts } = evaluate(act, acts, site, now);
+    const blocks = conflicts.filter((c) => c.severity === 'BLOCK');
+    if (blocks.length) {
+      const reason = `Conflict: ${blocks.map((c) => `${c.otherKey} (${c.reason})`).join('; ')}`;
+      changed.push(life.suspend(act, now, reason, blocks));
+      events.push({
+        ...base, id: `SUSPENDED:${act.key}:${cycle}`, type: 'SUSPENDED', severity: 'critical', wasActive: act.status === 'active',
+        message: `${act.status === 'active' ? 'STOP WORK. ' : ''}Permit suspended: new conflicting work.`, conflicts: blocks,
+        causedBy: [...new Set(blocks.map((c) => c.otherKey))],
+      });
+      continue;
+    }
+
+    let next = act;
+    if (act.sopPageId) {
+      const s = sopStatus[act.sopPageId];
+      if (s?.missing) {
+        changed.push(life.suspend(act, now, 'The procedure (SOP) this permit relies on was deleted or is no longer accessible.'));
+        events.push({ ...base, id: `SUSPENDED:${act.key}:${cycle}`, type: 'SUSPENDED', severity: 'critical', wasActive: act.status === 'active', message: 'Permit suspended: SOP no longer available.', causedBy: [] });
+        continue;
+      }
+      if (s?.version != null && act.sopVersion != null && s.version !== act.sopVersion) {
+        changed.push(life.suspend(act, now, `The SOP changed after approval (v${act.sopVersion} → v${s.version}). Review the new procedure and re-approve.`));
+        events.push({ ...base, id: `SUSPENDED:${act.key}:${cycle}`, type: 'SUSPENDED', severity: 'critical', wasActive: act.status === 'active', message: 'Permit suspended: SOP revised after approval.', causedBy: [] });
+        continue;
+      }
+      const unverified = !s || s.error || act.sopVersion == null;
+      if (unverified && !act.sopUnverified) {
+        next = { ...next, sopUnverified: true };
+        events.push({ ...base, id: `SOPU:${act.key}:${cycle}`, type: 'SOP_UNVERIFIED', severity: 'warning', message: 'Could not confirm the SOP version. Check the procedure manually.' });
+      } else if (!unverified && act.sopUnverified) {
+        next = { ...next, sopUnverified: false };
+      }
+    }
+
+    const fresh = conflicts.filter((c) => !(act.notified || []).includes(c.id));
+    if (fresh.length) {
+      next = { ...next, notified: [...(act.notified || []), ...fresh.map((c) => c.id)] };
+      for (const c of fresh) {
+        events.push({ ...base, id: `WARN:${act.key}:${c.id}`, type: 'NEW_WARNING', severity: 'warning', message: `New warning from ${c.otherKey}: ${c.reason}`, conflicts: [c], causedBy: [c.otherKey] });
+      }
+    }
+
+    if (next.status === 'approved' && ms(next.start) <= t) {
+      next = life.activate(next, now);
+      events.push({ ...base, id: `ACTIVATED:${act.key}:${cycle}`, type: 'ACTIVATED', severity: 'info', message: 'Permit window opened. Work may start.' });
+    }
+    if (next !== act) changed.push(next);
+  }
+  return { changed, events };
+}
