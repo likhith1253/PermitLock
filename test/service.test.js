@@ -425,3 +425,22 @@ test('ADMIN: a stricter rule is versioned and pulls live work at once; settings 
   await assert.rejects(t.svc.saveSettings({ escalationMinutes: 1 }, priya), { code: 'INVALID' });
   assert.equal((await t.svc.saveSettings({ escalationMinutes: 30, shiftLead: 'u:priya' }, priya)).settings.escalationMinutes, 30);
 });
+
+test('SIGNAL: a fire-panel impairment pulls hot work, repeats upsert, and cleared ends it', async () => {
+  const t = setup();
+  const hot = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(hot, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: t.at(0), end: t.at(4) }, ravi);
+  await t.svc.approve(hot, priya);
+  await t.svc.signOn(hot, ravi);
+  await assert.rejects(t.svc.signal({ source: 'Fire panel', target: 'NOWHERE', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT' }), { code: 'INVALID' });
+  const first = await t.svc.signal({ source: 'Fire panel', target: 'PA-DH1', hazard: 'fire-suppression-impairment' });
+  assert.equal(first.status, 'active');
+  assert.equal((await t.svc.read(hot)).status, 'suspended');
+  const again = await t.svc.signal({ source: 'Fire panel', target: 'PA-DH1', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT' });
+  assert.deepEqual(again, { key: first.key, status: 'updated' });
+  assert.equal((await t.svc.activities()).filter((a) => a.signal).length, 1);
+  // No Jira writes for the signal itself, and no comment aimed at it.
+  assert.ok(!t.jira.log.some((l) => l.key === first.key));
+  assert.deepEqual(await t.svc.signal({ source: 'Fire panel', target: 'PA-DH1', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', cleared: true }), { key: first.key, status: 'cleared' });
+  assert.equal((await t.svc.activities()).filter((a) => a.signal).length, 0);
+});

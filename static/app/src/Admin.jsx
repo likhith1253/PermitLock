@@ -13,6 +13,7 @@ export default function Admin() {
   const [found, setFound] = useState([]);
   const [changes, setChanges] = useState({});
   const [note, setNote] = useState('');
+  const [secret, setSecret] = useState('');
 
   const load = (d) => {
     setData(d);
@@ -66,6 +67,22 @@ export default function Admin() {
         {found.map((u) => (
           <button key={u.id} className="link" onClick={() => { setQuery(''); run(() => call('saveSettings', { shiftLead: u.id, shiftLeadName: u.name }), `${u.name} is now shift lead.`); }}>{u.name}</button>
         ))}
+      </section>
+
+      <section className="card">
+        <h2>Building signals</h2>
+        <p className="muted small">Your BMS or fire panel can report a condition here (for example a pre-action valve isolated). PermitLock treats it as live work until the same source reports it cleared, and pulls any permit it conflicts with.</p>
+        {data.signals?.url ? <div className="small">Endpoint: <code>{data.signals.url}</code></div> : <div className="muted small">Endpoint URL appears once the app is deployed.</div>}
+        <button onClick={async () => {
+          if (data.signals?.hasSecret && !window.confirm('Rotating the secret breaks any system still using the old one. Continue?')) return;
+          try { const r = await call('rotateSignalSecret'); setSecret(r.secret); setData({ ...data, signals: r }); } catch (e) { setErr(e.message); }
+        }}>{data.signals?.hasSecret ? 'Rotate secret' : 'Create secret'}</button>
+        {secret && <div className="banner warn small">Copy this now; it is not shown again: <code>{secret}</code></div>}
+        <pre className="small">{`POST ${data.signals?.url || '<endpoint>'}
+x-permitlock-secret: <secret>
+{"source": "Fire panel", "target": "PA-DH1", "hazard": "FIRE_SUPPRESSION_IMPAIRMENT"}
+{"source": "Fire panel", "target": "PA-DH1", "hazard": "FIRE_SUPPRESSION_IMPAIRMENT", "cleared": true}`}</pre>
+        <p className="muted small">target is a zone (e.g. DH1, ERA) or an equipment id (e.g. PA-DH1, UPS-1).</p>
       </section>
 
       <section className="card">

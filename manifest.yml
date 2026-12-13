@@ -5,6 +5,16 @@ modules:
       resolver:
         function: resolver
       title: PermitLock
+  webtrigger:
+    - key: permitlock-signal
+      function: on-signal
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 202
+            contentType: application/json
+            body: '{"received": true}'
   jira:adminPage:
     - key: permitlock-admin
       resource: main
@@ -199,6 +209,8 @@ modules:
         - list-upcoming-conflicts
         - list-site-model
   function:
+    - key: on-signal
+      handler: index.onSignal
     - key: resolver
       handler: index.handler
     - key: on-issue-event

@@ -135,6 +135,9 @@ export function forgeJira() {
         textBody: text,
         htmlBody: esc(text).replace(/\n/g, '<br>'),
         to: { reporter: true, assignee: true, watchers: true, users: accountIds.map((accountId) => ({ accountId })) },
+      }).catch((e) => {
+        // Nobody to tell (e.g. app-created issue, no shift lead set) is not a failed delivery.
+        if (!/No recipients/i.test(e.message)) throw e;
       }),
     async createIssue({ summary, description }) {
       const page = await call('GET', route`/rest/api/3/project/search?maxResults=1&orderBy=key`);

@@ -1,3 +1,5 @@
+import { timingSafeEqual, randomBytes } from 'node:crypto';
+import { webTrigger } from '@forge/api';
 import * as resolverPkg from '@forge/resolver';
 import { createService, ServiceError } from './core/service.js';
 import { HAZARDS } from './core/catalog.js';
@@ -36,7 +38,13 @@ resolver.define('removeLocks', safe(({ payload, context }) => service().removeLo
 resolver.define('confirmStop', safe(({ payload, context }) => service().confirmStop(payload.key, userOf(context), payload.note)));
 resolver.define('nextSafeWindow', safe(({ payload, context }) => service().nextSafeWindow(payload, userOf(context))));
 resolver.define('checkZone', safe(({ payload, context }) => service().checkZone(payload, userOf(context))));
-resolver.define('adminView', safe(({ context }) => service().adminView(userOf(context))));
+resolver.define('adminView', safe(async ({ context }) => ({ ...(await service().adminView(userOf(context))), signals: await signalInfo() })));
+resolver.define('rotateSignalSecret', safe(async ({ context }) => {
+  await service().adminView(userOf(context)); // admin check
+  const secret = randomBytes(24).toString('hex');
+  await forgeStore.set('signalSecret', secret);
+  return { ...(await signalInfo()), secret };
+}));
 resolver.define('findUsers', safe(({ payload, context }) => service().findUsers(payload.query, userOf(context))));
 resolver.define('saveSettings', safe(({ payload, context }) => service().saveSettings(payload, userOf(context))));
 resolver.define('saveRules', safe(({ payload, context }) => service().saveRules(payload, userOf(context))));
@@ -168,4 +176,33 @@ export async function issueContextStatus(payload) {
   const state = svc.stateOf(rec);
   const label = rec.status === 'suspended' ? 'Suspended' : state.charAt(0) + state.slice(1).toLowerCase();
   return { status: { type: 'lozenge', value: { label, type: LOZENGE[state] || 'default' } } };
+}
+
+async function signalInfo() {
+  return { url: await webTrigger.getUrl('permitlock-signal').catch(() => null), hasSecret: !!(await forgeStore.get('signalSecret')) };
+}
+
+// Building / fire-panel signals. Unauthenticated by design (machines call it), so every call
+// must carry the admin-issued secret in x-permitlock-secret. The response is static (Runs on
+// Atlassian), so rejected calls are recorded where admins see them: the board's sync banner.
+export async function onSignal(request) {
+  const expected = await forgeStore.get('signalSecret');
+  const given = String(request?.headers?.['x-permitlock-secret']?.[0] || '');
+  const a = Buffer.from(given);
+  const b = Buffer.from(String(expected || ''));
+  const ACCEPTED = { outputKey: 'accepted' }; // static response: Forge needs to know which output to send
+  const fail = async (msg) => (await service().syncFailed('building signal', new Error(msg)), ACCEPTED);
+  if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) return fail('rejected: missing or wrong x-permitlock-secret header');
+  let body;
+  try {
+    body = JSON.parse(request.body || '{}');
+  } catch {
+    return fail('rejected: body is not JSON');
+  }
+  try {
+    await service().signal(body);
+  } catch (e) {
+    return fail(`rejected: ${e.message}`);
+  }
+  return ACCEPTED;
 }

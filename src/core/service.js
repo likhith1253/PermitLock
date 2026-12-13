@@ -56,8 +56,10 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     if (!user) return result;
     const keys = new Set();
     JSON.stringify(result, (k, v) => ((k === 'key' || k === 'otherKey') && typeof v === 'string' && keys.add(v), v));
-    const visible = user.id ? await jira.visibleKeys([...keys], user) : [];
-    const hidden = new Set([...keys].filter((k) => !visible.includes(k)));
+    // Building signals are site facts, not Jira issues: everyone may see them.
+    const issueKeys = [...keys].filter((k) => !k.startsWith('SIG-'));
+    const visible = user.id ? await jira.visibleKeys(issueKeys, user) : [];
+    const hidden = new Set(issueKeys.filter((k) => !visible.includes(k)));
     if (!hidden.size) return result;
     const walk = (v) => {
       if (Array.isArray(v)) return v.map(walk);
@@ -97,7 +99,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     } else {
       await store.set(`act:${rec.key}`, next);
     }
-    if (!current || stateOf(current) !== stateOf(rec)) await mirror(rec);
+    if (!rec.signal && (!current || stateOf(current) !== stateOf(rec))) await mirror(rec);
     return true;
   }
 
@@ -159,6 +161,9 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     const where = (c) => (c.relation === 'same' ? 'same zone' : c.relation === 'adjacent' ? 'adjacent zone' : c.relation === 'dependent' ? `connected by ${c.edge}` : 'on site');
     const lines = (event.conflicts || []).map((c) => `• ${c.otherKey} — ${c.otherSummary} (${where(c)}). ${c.reason} [${c.ref}]`);
     const rec = byKey[event.key];
+    // Issues the app created have no human reporter or watchers, so name the permit's own people.
+    const real = (id) => typeof id === 'string' && id && !id.startsWith('demo:') && !['jira', 'system'].includes(id);
+    const people = [...new Set([rec?.requestedBy, rec?.approvedBy, conf.shiftLead].filter(real))];
     if (event.type === 'SUSPENDED') {
       const head = event.wasActive ? '⛔ STOP WORK — PermitLock suspended this permit while work was in progress.' : '⛔ PermitLock suspended this permit.';
       const tail = event.wasActive
@@ -168,8 +173,8 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       await attempt('comment', () => jira.comment(event.key, body));
       await attempt('label', () => jira.addLabel(event.key, 'permit-suspended'));
       await attempt('hold', () => jira.holdWork?.(event.key));
-      await attempt('notify', () => jira.notify(event.key, `STOP WORK: permit ${event.key} suspended`, body));
-      for (const other of event.causedBy || []) {
+      await attempt('notify', () => jira.notify(event.key, `STOP WORK: permit ${event.key} suspended`, body, people));
+      for (const other of (event.causedBy || []).filter((k) => !k.startsWith('SIG-'))) {
         await attempt(`comment ${other}`, () => jira.comment(other, `⚠ PermitLock: this work conflicts with permit ${event.key} (${event.summary}), which has been suspended. Coordinate with the permit holder before starting.`));
       }
     } else if (event.type === 'NEW_WARNING') {
@@ -482,6 +487,43 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return adminView(user);
   }
 
+  /**
+   * A building or fire system reports a condition (e.g. sprinklers impaired in DH1). It becomes live
+   * work on the site picture until the same source reports it cleared. Same source+target+hazard = same record.
+   */
+  async function signal(input = {}) {
+    const s = await site();
+    const hazard = String(input.hazard || '').toUpperCase().replace(/-/g, '_');
+    const target = String(input.target || '').toUpperCase();
+    const source = String(input.source || '').trim();
+    if (!source || source.length > 60) throw new ServiceError('INVALID', 'source is required (max 60 characters).');
+    if (!HAZARDS[hazard]) throw new ServiceError('INVALID', `Unknown hazard: ${input.hazard}`);
+    const equip = (s.equipment || []).find((e) => e.id === target);
+    const zoneId = equip ? equip.zoneId : s.zones.some((z) => z.id === target) ? target : null;
+    if (!zoneId) throw new ServiceError('INVALID', `Unknown zone or equipment: ${input.target}`);
+    const slug = (x) => x.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const key = `SIG-${slug(source)}-${target}-${hazard}`;
+    const now = clock();
+    const existing = await store.get(`act:${key}`);
+    if (input.cleared) {
+      if (!existing) return { key, status: 'not-active' };
+      await save({ ...existing, status: 'done', end: now, audit: [...existing.audit, { at: now, by: source, action: 'CLEARED', note: String(input.note || '').slice(0, 300) }] }, existing.rev || 0);
+      await monitor();
+      return { key, status: 'cleared' };
+    }
+    // Open-ended until cleared: each report extends it; a source that goes quiet lapses after a day.
+    const end = input.end ? iso(input.end) : iso(ms(now) + 24 * H);
+    const rec = {
+      ...(existing || { key, kind: 'workorder', status: 'scheduled', signal: true, source, requestedBy: source, requestedByName: source, acknowledged: [], notified: [], suspension: null, createdAt: now, audit: [{ at: now, by: source, action: 'SIGNALLED', note: '' }] }),
+      hazard, zoneId, equipmentId: equip ? equip.id : null,
+      start: existing?.start || (input.start ? iso(input.start) : now), end,
+      summary: String(input.summary || `${HAZARDS[hazard].label} reported by ${source}`).slice(0, 200),
+    };
+    await save(rec, existing ? existing.rev || 0 : undefined);
+    await monitor();
+    return { key, status: existing ? 'updated' : 'active' };
+  }
+
   /** Hypothetical check: "is zone X safe for hazard Y between A and B?" */
   async function checkZone({ zoneId, hazard, start, end }, user) {
     const s = await site();
@@ -576,5 +618,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return board(undefined, user);
   }
 
-  return { adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  return { signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }
