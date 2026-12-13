@@ -20,8 +20,8 @@ const fire = { id: 'u:fire', name: 'Fire team' };
 async function activeHotWork(t) {
   const key = await t.jira.createIssue({ summary: 'Weld brackets' });
   await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: t.at(-0.5), end: t.at(5) }, ravi);
-  const view = await t.svc.approve(key, priya);
-  assert.equal(view.activity.status, 'active');
+  assert.equal((await t.svc.approve(key, priya)).activity.status, 'approved');
+  assert.equal((await t.svc.signOn(key, ravi)).activity.status, 'active');
   return key;
 }
 
@@ -95,24 +95,35 @@ test('suspended permit can be re-approved once the conflict is gone, not before'
   const key = await activeHotWork(t);
   const wo = await t.jira.createIssue({ summary: 'Isolate sprinklers' });
   await t.svc.register(wo, { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'DH1', start: t.at(0), end: t.at(1) }, fire);
+  await assert.rejects(t.svc.approve(key, priya), { code: 'STOP_UNCONFIRMED' });
+  await t.svc.confirmStop(key, ravi);
   await assert.rejects(t.svc.approve(key, priya), { code: 'BLOCKED' });
   t.advance(1.5); // impairment window over
   const v = await t.svc.approve(key, priya);
-  assert.equal(v.activity.status, 'active');
-  assert.deepEqual(v.activity.audit.map((a) => a.action), ['REQUESTED', 'APPROVED', 'ACTIVATED', 'SUSPENDED', 'APPROVED', 'ACTIVATED']);
+  assert.equal(v.activity.status, 'approved');
+  assert.deepEqual(v.activity.audit.map((a) => a.action), ['REQUESTED', 'APPROVED', 'SIGNED_ON', 'SUSPENDED', 'STOP_CONFIRMED', 'APPROVED']);
 });
 
-test('permits activate when their window opens and expire when it closes', async () => {
+test('work starts only when the holder signs on; unsigned permits lapse, signed-on ones overrun', async () => {
   const t = setup();
-  const key = await t.jira.createIssue({ summary: 'loto' });
-  await t.svc.register(key, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(1), end: t.at(3) }, ravi);
-  assert.equal((await t.svc.approve(key, priya)).activity.status, 'approved');
+  const a = await t.jira.createIssue({ summary: 'never started' });
+  const b = await t.jira.createIssue({ summary: 'started' });
+  for (const k of [a, b]) {
+    await t.svc.register(k, { kind: 'permit', hazard: 'INSPECTION', zoneId: 'ERA', start: t.at(1), end: t.at(3) }, ravi);
+    await t.svc.approve(k, priya);
+  }
+  await assert.rejects(t.svc.signOn(b, ravi), { code: 'OUTSIDE_WINDOW' });
   t.advance(1.1);
   await t.svc.monitor();
-  assert.equal((await t.svc.getIssue(key)).activity.status, 'active');
+  assert.equal((await t.svc.getIssue(a)).activity.status, 'approved', 'window open does not start work');
+  await t.svc.signOn(b, ravi);
   t.advance(2);
   await t.svc.monitor();
-  assert.equal((await t.svc.getIssue(key)).activity.status, 'expired');
+  assert.equal((await t.svc.getIssue(a)).activity.status, 'expired');
+  const started = (await t.svc.getIssue(b)).activity;
+  assert.equal(started.status, 'active');
+  assert.equal(started.overrun, true);
+  assert.match(t.jira.issues.get(b).comments.at(-1), /still signed on/);
 });
 
 test('SOP revised after approval suspends the permit', async () => {
@@ -234,14 +245,24 @@ test('finished records move out of the live set but stay readable', async () => 
 test('a suspended LOTO that was in place still blocks energising the room', async () => {
   const t = setup();
   const loto = await t.jira.createIssue({ summary: 'Isolate PDU' });
-  await t.svc.register(loto, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(-1), end: t.at(6) }, ravi);
-  assert.equal((await t.svc.approve(loto, priya)).activity.status, 'active');
+  await t.svc.register(loto, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(-1), end: t.at(2) }, ravi);
+  await t.svc.approve(loto, priya);
+  await t.svc.signOn(loto, ravi);
+  await t.svc.applyLocks(loto, ravi, 'CB-7 locked');
   // Something else suspends the isolation permit while the locks are on.
   const cause = await t.jira.createIssue({ summary: 'Generator run' });
   await t.svc.register(cause, { kind: 'workorder', hazard: 'ENERGISATION', zoneId: 'ERA', start: t.at(0), end: t.at(1) }, fire);
   assert.equal((await t.svc.getIssue(loto)).activity.status, 'suspended');
-  const r = await t.svc.checkZone({ zoneId: 'ERA', hazard: 'ENERGISATION', start: t.at(2), end: t.at(3) });
+  await t.svc.confirmStop(loto, ravi);
+  await assert.rejects(t.svc.close(loto, ravi), { code: 'LOCKS_APPLIED' });
+  // Long after the booked window, the locks are still physically on.
+  t.advance(10);
+  await t.svc.monitor();
+  const r = await t.svc.checkZone({ zoneId: 'ERA', hazard: 'ENERGISATION', start: t.at(11), end: t.at(12) });
   assert.equal(r.verdict, 'BLOCK', 'locks are still on, so energising must stay blocked');
+  await t.svc.removeLocks(loto, ravi);
+  assert.equal((await t.svc.checkZone({ zoneId: 'ERA', hazard: 'ENERGISATION', start: t.at(11), end: t.at(12) })).verdict, 'CLEAR');
+  await t.svc.close(loto, ravi);
 });
 
 test('site views keep hidden conflicts but blank their text; demo is admin-only', async () => {
@@ -272,4 +293,81 @@ test('INGEST: a plain labelled Jira ticket from another team pulls an active per
   assert.ok(t.jira.issues.get(hot).labels.includes('permit-suspended'));
   // Panel-registered records are never overwritten by labels.
   assert.equal(await t.svc.ingest(hot, { labels: ['zone-era', 'hazard-inspection'] }), null);
+});
+
+test('DEPENDENCY: energising a busway two rooms away conflicts with the PDU it feeds', async () => {
+  const t = setup();
+  const loto = await t.jira.createIssue({ summary: 'Isolate PDU-A3' });
+  await t.svc.register(loto, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'DH1', equipmentId: 'PDU-A3', start: t.at(0), end: t.at(4) }, ravi);
+  await t.svc.approve(loto, priya);
+  // UPS-1 -> BW-4 -> PDU-A3: upstream by two hops, different rooms, no zone rule applies.
+  const r = await t.svc.checkZone({ zoneId: 'UPS', hazard: 'ENERGISATION', start: t.at(1), end: t.at(2) });
+  assert.equal(r.verdict, 'CLEAR', 'zone-level check alone cannot see it');
+  const plan = await t.svc.nextSafeWindow({ hazard: 'ENERGISATION', zoneId: 'UPS', equipmentId: 'UPS-1', start: t.at(1), end: t.at(2) });
+  assert.equal(plan.start, t.at(4), 'earliest safe start is when the isolation window ends');
+  const wo = await t.jira.createIssue({ summary: 'Switch UPS-1' });
+  const v = await t.svc.register(wo, { kind: 'workorder', hazard: 'ENERGISATION', zoneId: 'UPS', equipmentId: 'UPS-1', start: t.at(1), end: t.at(2) }, fire);
+  assert.deepEqual(v.activity.causedSuspensionOf.map((x) => x.key), [loto]);
+  const c = (await t.svc.getIssue(loto)).activity.suspension.conflicts[0];
+  assert.equal(c.ruleId, 'R16');
+  assert.equal(c.relation, 'dependent');
+  // Downstream does not feed upstream: energising PDU-B1 does not touch PDU-A3.
+  await t.svc.confirmStop?.(loto, ravi).catch(() => {});
+  const side = await t.jira.createIssue({ summary: 'Switch PDU-B1' });
+  const v2 = await t.svc.register(side, { kind: 'workorder', hazard: 'ENERGISATION', zoneId: 'DH2', equipmentId: 'PDU-B1', start: t.at(1), end: t.at(2) }, fire);
+  assert.equal(v2.activity.verdict, 'CLEAR');
+});
+
+test('equipment must sit in the zone it is booked against', async () => {
+  const t = setup();
+  const k = await t.jira.createIssue({ summary: 'x' });
+  await assert.rejects(t.svc.register(k, { kind: 'workorder', hazard: 'INSPECTION', zoneId: 'ERA', equipmentId: 'PDU-A3', start: t.at(1), end: t.at(2) }, ravi), { code: 'INVALID' });
+});
+
+test('STOP WORK escalates every interval until someone confirms', async () => {
+  const t = setup();
+  const key = await activeHotWork(t);
+  const wo = await t.jira.createIssue({ summary: 'Valve isolation' });
+  await t.svc.register(wo, { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'MER', equipmentId: 'PA-DH1', start: t.at(0), end: t.at(3) }, fire);
+  assert.equal((await t.svc.getIssue(key)).activity.status, 'suspended', 'valve in MER protects DH1');
+  t.advance(0.26);
+  await t.svc.monitor();
+  t.advance(0.26);
+  await t.svc.monitor();
+  await t.svc.monitor();
+  const esc = (await t.svc.alerts()).filter((a) => a.type === 'ESCALATED');
+  assert.equal(esc.length, 2, 'one per interval, not per pass');
+  await t.svc.confirmStop(key, ravi);
+  t.advance(1);
+  await t.svc.monitor();
+  assert.equal((await t.svc.alerts()).filter((a) => a.type === 'ESCALATED').length, 2, 'stops once confirmed');
+});
+
+test('a failed delivery is retried without repeating the parts that worked', async () => {
+  const t = setup();
+  const key = await activeHotWork(t);
+  const notify = t.jira.notify;
+  let fails = 1;
+  t.jira.notify = async (...a) => {
+    if (fails-- > 0) throw new Error('Jira 503');
+    return notify(...a);
+  };
+  const wo = await t.jira.createIssue({ summary: 'Isolate sprinklers' });
+  await t.svc.register(wo, { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'DH1', start: t.at(1), end: t.at(2) }, fire);
+  assert.equal(t.jira.issues.get(key).notifications.length, 0);
+  t.advance(0.05);
+  await t.svc.monitor();
+  assert.equal(t.jira.issues.get(key).notifications.length, 1, 'retried after backoff');
+  assert.equal(t.jira.issues.get(key).comments.filter((c) => /STOP WORK/.test(c)).length, 1, 'comment not posted twice');
+});
+
+test('sign-on is refused if the site changed since approval', async () => {
+  const t = setup();
+  const key = await t.jira.createIssue({ summary: 'hot' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: t.at(0), end: t.at(4) }, ravi);
+  await t.svc.approve(key, priya);
+  const wo = await t.jira.createIssue({ summary: 'imp' });
+  await t.svc.register(wo, { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'DH1', start: t.at(0), end: t.at(1) }, fire);
+  // The monitor already pulled it, so signing on is impossible either way.
+  await assert.rejects(t.svc.signOn(key, ravi), { code: 'BAD_STATE' });
 });

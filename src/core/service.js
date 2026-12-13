@@ -1,12 +1,14 @@
 import { HAZARDS, RULES } from './catalog.js';
 import { DEFAULT_SITE } from './site.js';
-import { evaluate, validateActivity, ms, isLiveHazard } from './engine.js';
+import { evaluate, validateActivity, ms, isLiveHazard, endOf } from './engine.js';
 import * as life from './lifecycle.js';
 import { runMonitor } from './monitor.js';
 import { demoBaseline, DEMO_EVENTS } from './demo.js';
 
 const H = 3600_000;
 const TERMINAL = ['closed', 'expired', 'cancelled', 'done'];
+export const DEFAULT_SETTINGS = { timezone: 'Europe/London', escalationMinutes: 15, shiftLead: null, shiftTimes: ['07:00', '19:00'] };
+const iso = (t) => new Date(t).toISOString();
 
 export class ServiceError extends Error {
   constructor(code, message) {
@@ -25,6 +27,13 @@ export class ServiceError extends Error {
  */
 export function createService({ store, jira, clock = () => new Date().toISOString() }) {
   const site = async () => (await store.get('site')) || DEFAULT_SITE;
+  const settings = async () => ({ ...DEFAULT_SETTINGS, ...((await store.get('settings')) || {}) });
+  const ruleSet = async () => (await store.get('rules')) || { version: 1, rules: RULES, history: [] };
+  // Everything one evaluation needs, read once.
+  const snapshot = async () => {
+    const [acts, s, rs] = await Promise.all([activities(), site(), ruleSet()]);
+    return { acts, s, rules: rs.rules };
+  };
   // Live records sit under act:, finished ones move to arch: so monitor runs stay small.
   const activities = async () => (await store.list('act:')).map((e) => e.value);
   const read = async (key) => (await store.get(`act:${key}`)) || (await store.get(`arch:${key}`));
@@ -104,35 +113,72 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return all.sort((a, b) => (a.key < b.key ? -1 : 1)).slice(0, limit).map((e) => e.value);
   }
 
-  // Delivers an event once when monitor runs happen one after another.
-  // shortcut: the fx: claim is check-then-set, so two runs in the same instant (issue event +
-  // schedule) can both deliver; upgrade to a conditional KVS transaction if duplicates show up.
-  async function deliver(event, actsByKey) {
-    if (await store.get(`fx:${event.id}`)) return;
-    await store.set(`fx:${event.id}`, event.at);
+  // Outbox: an event is written to out:<id> before the state change is saved, delivered from
+  // there, and only moved to fx:<id> (done) once every part succeeded. Failed parts retry with
+  // backoff on later passes; parts that already worked are not repeated.
+  async function enqueue(event) {
+    if ((await store.get(`fx:${event.id}`)) || (await store.get(`out:${event.id}`))) return false;
+    await store.set(`out:${event.id}`, { event, attempts: 0, nextAt: event.at, done: [] });
+    return true;
+  }
+
+  async function send(entry, byKey, conf) {
+    const { event } = entry;
+    const done = [...(entry.done || [])];
     const failures = [];
     const attempt = async (what, fn) => {
+      if (done.includes(what)) return;
       try {
         await fn();
+        done.push(what);
       } catch (e) {
         failures.push(`${what}: ${e.message}`);
       }
     };
-    const lines = (event.conflicts || []).map((c) => `• ${c.otherKey} — ${c.otherSummary} (${c.relation === 'same' ? 'same zone' : c.relation === 'adjacent' ? 'adjacent zone' : 'on site'}). ${c.reason} [${c.ref}]`);
+    const where = (c) => (c.relation === 'same' ? 'same zone' : c.relation === 'adjacent' ? 'adjacent zone' : c.relation === 'dependent' ? `connected by ${c.edge}` : 'on site');
+    const lines = (event.conflicts || []).map((c) => `• ${c.otherKey} — ${c.otherSummary} (${where(c)}). ${c.reason} [${c.ref}]`);
+    const rec = byKey[event.key];
     if (event.type === 'SUSPENDED') {
-      const rec = actsByKey[event.key];
       const head = event.wasActive ? '⛔ STOP WORK — PermitLock suspended this permit while work was in progress.' : '⛔ PermitLock suspended this permit.';
-      const body = [head, rec?.suspension?.reason || event.message, ...lines, 'Make the work area safe. The permit needs re-approval before work can resume.'].join('\n');
+      const tail = event.wasActive
+        ? `Stop, make the area safe, then press "Stopped and made safe" in the PermitLock panel. The shift lead is alerted if nobody confirms within ${conf.escalationMinutes} minutes.`
+        : 'The permit needs re-approval before work can start.';
+      const body = [head, rec?.suspension?.reason || event.message, ...lines, tail].join('\n');
       await attempt('comment', () => jira.comment(event.key, body));
       await attempt('label', () => jira.addLabel(event.key, 'permit-suspended'));
+      await attempt('flag', () => jira.setFlag?.(event.key, true));
       await attempt('notify', () => jira.notify(event.key, `STOP WORK: permit ${event.key} suspended`, body));
       for (const other of event.causedBy || []) {
         await attempt(`comment ${other}`, () => jira.comment(other, `⚠ PermitLock: this work conflicts with permit ${event.key} (${event.summary}), which has been suspended. Coordinate with the permit holder before starting.`));
       }
     } else if (event.type === 'NEW_WARNING') {
       await attempt('comment', () => jira.comment(event.key, ['⚠ PermitLock: new warning on this permit.', ...lines].join('\n')));
+    } else if (event.type === 'ESCALATED') {
+      const body = `🚨 PermitLock: STOP WORK on ${event.key} has not been confirmed after ${event.minutes} minutes. Someone must check the work area now.`;
+      await attempt('comment', () => jira.comment(event.key, body));
+      await attempt('notify', () => jira.notify(event.key, `ESCALATION: STOP WORK on ${event.key} not confirmed`, body, conf.shiftLead ? [conf.shiftLead] : []));
+    } else if (event.type === 'OVERRUN') {
+      await attempt('comment', () => jira.comment(event.key, `⏱ PermitLock: ${event.message}`));
     }
-    await pushAlert(event, failures.length ? { ok: false, failures } : { ok: true });
+    return { done, failures };
+  }
+
+  async function flush(byKey) {
+    const now = clock();
+    const conf = await settings();
+    for (const { key, value } of await store.list('out:')) {
+      if (ms(value.nextAt) > ms(now)) continue;
+      const { done, failures } = await send(value, byKey, conf);
+      if (!failures.length || value.attempts >= 5) {
+        await store.set(`fx:${value.event.id}`, now);
+        await store.del(key);
+        await pushAlert(value.event, failures.length ? { ok: false, failures, gaveUp: true } : { ok: true });
+      } else {
+        const wait = 60_000 * 2 ** value.attempts;
+        await store.set(key, { ...value, done, attempts: value.attempts + 1, nextAt: iso(ms(now) + wait), failures });
+        await pushAlert(value.event, { ok: false, failures, retrying: true });
+      }
+    }
   }
 
   async function sopStatusFor(acts) {
@@ -151,17 +197,18 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   async function monitor() {
     const now = clock();
     await store.set('monitor:last', now);
-    const [acts, s] = await Promise.all([activities(), site()]);
-    const { changed, events } = runMonitor(acts, s, now, await sopStatusFor(acts));
+    const [{ acts, s, rules }, conf] = await Promise.all([snapshot(), settings()]);
+    const { changed, events } = runMonitor(acts, s, now, await sopStatusFor(acts), { rules, escalationMinutes: conf.escalationMinutes });
     const byKey = Object.fromEntries(acts.map((a) => [a.key, a]));
-    const skipped = new Set();
+    const fresh = [];
+    for (const e of events) if (await enqueue(e)) fresh.push(e);
     for (const rec of changed) {
-      if (!(await save(rec, byKey[rec.key].rev || 0))) skipped.add(rec.key);
+      if (await save(rec, byKey[rec.key].rev || 0)) byKey[rec.key] = rec;
+      // Lost the write race: drop its events, the next pass judges the newer record.
+      else for (const e of fresh.filter((x) => x.key === rec.key)) await store.del(`out:${e.id}`);
     }
-    for (const rec of changed) byKey[rec.key] = rec;
-    const delivered = events.filter((e) => !skipped.has(e.key));
-    for (const e of delivered) await deliver(e, byKey);
-    return delivered;
+    await flush(byKey);
+    return fresh;
   }
 
   // Screens refresh every few seconds; a full pass at most once a minute is enough for them.
@@ -171,27 +218,28 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     if (!last || ms(clock()) - ms(last) >= 60_000) await monitor();
   }
 
-  function describe(rec, acts, s, now) {
-    const live = !TERMINAL.includes(rec.status);
-    const ev = live ? evaluate(rec, acts, s, now) : { verdict: 'CLEAR', conflicts: [] };
+  function describe(rec, acts, s, now, rules) {
+    const live = !TERMINAL.includes(rec.status) || rec.locks === 'applied';
+    const ev = live ? evaluate(rec, acts, s, now, { rules }) : { verdict: 'CLEAR', conflicts: [] };
     return {
       ...rec,
       hazardLabel: HAZARDS[rec.hazard]?.label || rec.hazard,
       zoneName: s.zones.find((z) => z.id === rec.zoneId)?.name || rec.zoneId,
+      equipmentName: rec.equipmentId ? (s.equipment || []).find((e) => e.id === rec.equipmentId)?.name || rec.equipmentId : null,
       verdict: ev.verdict,
       conflicts: ev.conflicts,
       causedSuspensionOf: acts.filter((p) => p.status === 'suspended' && p.suspension?.conflicts?.some((c) => c.otherKey === rec.key)).map((p) => ({ key: p.key, summary: p.summary })),
       // conflicts against requested permits too, so planners see collisions early
-      pending: live ? evaluate(rec, acts.filter((a) => a.kind === 'permit' && a.status === 'requested'), s, now).conflicts.map((c) => ({ ...c, pending: true })) : [],
+      pending: live ? evaluate(rec, [], s, now, { rules, soft: acts.filter((a) => a.kind === 'permit' && a.status === 'requested') }).conflicts.map((c) => ({ ...c, pending: true })) : [],
     };
   }
 
   async function getIssue(key, user) {
     await authorize(key, user, 'view');
     await monitorIfStale();
-    const [acts, s] = await Promise.all([activities(), site()]);
+    const { acts, s, rules } = await snapshot();
     const rec = acts.find((a) => a.key === key) || (await store.get(`arch:${key}`));
-    return redact({ registered: !!rec, activity: rec ? describe(rec, acts, s, clock()) : null, site: s, hazards: HAZARDS, now: clock() }, user);
+    return redact({ registered: !!rec, activity: rec ? describe(rec, acts, s, clock(), rules) : null, site: s, hazards: HAZARDS, now: clock() }, user);
   }
 
   async function register(key, input, user, { demo = false, auto = false } = {}) {
@@ -201,7 +249,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     if (errors.length) throw new ServiceError('INVALID', errors.join('; '));
     const now = clock();
     const existing = await read(key);
-    const fields = { kind: input.kind, hazard: input.hazard, zoneId: input.zoneId, start: new Date(input.start).toISOString(), end: new Date(input.end).toISOString(), sopPageId: input.sopPageId || null };
+    const fields = { kind: input.kind, hazard: input.hazard, zoneId: input.zoneId, equipmentId: input.equipmentId || null, start: new Date(input.start).toISOString(), end: new Date(input.end).toISOString(), sopPageId: input.sopPageId || null };
     let summary = input.summary;
     try {
       summary = (await jira.getIssueSummary(key)) || summary;
@@ -220,11 +268,13 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     } else {
       if (existing.kind !== fields.kind) throw new ServiceError('INVALID', 'Cannot change between permit and work order.');
       if (TERMINAL.includes(existing.status)) throw new ServiceError('BAD_STATE', `${key} is ${existing.status}.`);
-      const moved = ['hazard', 'zoneId', 'start', 'end', 'sopPageId'].some((f) => existing[f] !== fields[f]);
+      const moved = ['hazard', 'zoneId', 'equipmentId', 'start', 'end', 'sopPageId'].some((f) => (existing[f] ?? null) !== fields[f]);
       rec = { ...existing, ...fields, summary: summary || existing.summary };
       if (moved && existing.kind === 'permit' && ['approved', 'active', 'suspended'].includes(existing.status)) {
-        // A changed permit is a new permit: the old approval covered different work.
-        rec = { ...rec, status: 'requested', approvedBy: null, approvedAt: null, acknowledged: [], notified: [], suspension: null,
+        // A changed permit is a new permit: the old approval covered different work. Lock state
+        // stays: if locks are on, they are still on.
+        if (existing.suspension?.stopConfirmed === false) throw new ServiceError('STOP_UNCONFIRMED', 'Confirm the stop-work order before changing this permit.');
+        rec = { ...rec, status: 'requested', approvedBy: null, approvedAt: null, acknowledged: [], notified: [], suspension: null, windowOpen: false, overrun: false,
           audit: [...existing.audit, { at: now, by: user.name || user.id, action: 'RESCHEDULED', note: 'Details changed; re-approval required' }] };
       } else if (moved) {
         rec = { ...rec, audit: [...existing.audit, { at: now, by: user.name || user.id, action: 'UPDATED', note: 'Details changed' }] };
@@ -252,7 +302,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
 
   async function approve(key, user, acknowledge = []) {
     return transition(key, user, 'approve', async (rec) => {
-      const [acts, s] = await Promise.all([activities(), site()]);
+      const { acts, s, rules } = await snapshot();
       const now = clock();
       let sopVersion = null;
       if (rec.sopPageId) {
@@ -262,8 +312,47 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
         if (v.version == null) throw new ServiceError('SOP_UNREADABLE', 'Could not read the SOP version right now. Try again, or check Confluence access.');
         sopVersion = v.version;
       }
-      return life.approve(rec, { by: user.id, byName: user.name || (await userName(user.id)), now, evaluation: evaluate(rec, acts, s, now), acknowledge, sopVersion });
+      return life.approve(rec, { by: user.id, byName: user.name || (await userName(user.id)), now, evaluation: evaluate(rec, acts, s, now, { rules }), acknowledge, sopVersion });
     });
+  }
+
+  const who = async (user) => ({ by: user.id, byName: user.name || (await userName(user.id)), now: clock() });
+  const signOn = (key, user) => transition(key, user, 'edit', async (rec) => {
+    const { acts, s, rules } = await snapshot();
+    return life.signOn(rec, { ...(await who(user)), evaluation: evaluate(rec, acts, s, clock(), { rules }) });
+  });
+  const applyLocks = (key, user, note) => transition(key, user, 'edit', async (rec) => life.applyLocks(rec, { ...(await who(user)), note }));
+  const removeLocks = (key, user, note) => transition(key, user, 'edit', async (rec) => life.removeLocks(rec, { ...(await who(user)), note }));
+  const confirmStop = (key, user, note) => transition(key, user, 'edit', async (rec) => life.confirmStop(rec, { ...(await who(user)), note }));
+
+  /**
+   * Advisory: the earliest window of the same length with no BLOCK, counting requested permits
+   * too so two planners are not sent to the same gap. Only the end times of whatever blocks are
+   * tried as starts, so it takes a handful of evaluations.
+   */
+  async function nextSafeWindow({ key, hazard, zoneId, equipmentId, start, end }, user) {
+    if (key) await authorize(key, user, 'view');
+    const { acts, s, rules } = await snapshot();
+    const now = clock();
+    const base = key ? await getAct(key) : { key: '__plan__', hazard, zoneId, equipmentId: equipmentId || null, start, end };
+    const dur = ms(base.end) - ms(base.start);
+    const soft = acts.filter((a) => a.kind === 'permit' && a.status === 'requested' && a.key !== base.key);
+    const all = [...acts, ...soft];
+    const horizon = ms(now) + 14 * 24 * H;
+    let at = Math.max(ms(base.start), ms(now));
+    for (let i = 0; i < 50 && at < horizon; i++) {
+      const t = { ...base, start: iso(at), end: iso(at + dur) };
+      const ev = evaluate(t, acts, s, now, { rules, soft });
+      const blocks = ev.conflicts.filter((c) => c.severity === 'BLOCK');
+      if (!blocks.length) return redact({ advisory: true, start: t.start, end: t.end, verdict: ev.verdict, warnings: ev.conflicts }, user);
+      const ends = blocks.map((c) => endOf(all.find((a) => a.key === c.otherKey)));
+      const later = ends.filter((e) => Number.isFinite(e) && e > at);
+      if (!later.length) {
+        return redact({ advisory: true, start: null, reason: 'Blocked until locks are removed', blockedBy: blocks.map((c) => ({ otherKey: c.otherKey, otherSummary: c.otherSummary })) }, user);
+      }
+      at = Math.min(...later);
+    }
+    return { advisory: true, start: null, reason: 'No safe window in the next 14 days' };
   }
 
   const close = (key, user, note) => transition(key, user, 'edit', async (rec) => life.close(rec, { by: user.id, byName: user.name || (await userName(user.id)), now: clock(), note }));
@@ -299,8 +388,8 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     const endIso = end || new Date(ms(startIso) + 4 * H).toISOString();
     const errors = validateActivity({ kind: 'permit', hazard, zoneId, start: startIso, end: endIso }, s);
     if (errors.length) throw new ServiceError('INVALID', errors.join('; '));
-    const acts = await activities();
-    const ev = evaluate({ key: '__check__', hazard, zoneId, start: startIso, end: endIso }, acts, s, now);
+    const { acts, rules } = await snapshot();
+    const ev = evaluate({ key: '__check__', hazard, zoneId, start: startIso, end: endIso }, acts, s, now, { rules });
     const zone = s.zones.find((z) => z.id === zoneId);
     const busy = acts.filter((a) => isLiveHazard(a) && a.zoneId === zoneId && ms(a.start) < ms(endIso) && ms(startIso) < ms(a.end));
     return redact({
@@ -313,11 +402,11 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
   async function board(at, user) {
     await monitorIfStale();
     const now = clock();
-    const [acts, s] = await Promise.all([activities(), site()]);
+    const { acts, s, rules } = await snapshot();
     const atIso = at || now;
     const t = ms(atIso);
     const visible = acts.filter((a) => ms(a.end) > ms(now) - 24 * H || !TERMINAL.includes(a.status));
-    const items = visible.map((a) => describe(a, acts, s, now));
+    const items = visible.map((a) => describe(a, acts, s, now, rules));
     const zones = s.zones.map((z) => {
       const here = items.filter((a) => a.zoneId === z.id && ms(a.start) <= t && t < ms(a.end) && !TERMINAL.includes(a.status));
       const hits = items.flatMap((a) => (a.zoneId === z.id ? a.conflicts : [])).filter((c) => ms(c.window.start) <= t && t < ms(c.window.end));
@@ -346,7 +435,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     if (tracked.some((e) => !e.value.demo)) {
       throw new ServiceError('NOT_DEMO', 'PermitLock already tracks real work on this site, so the demo will not reset it.');
     }
-    for (const prefix of ['act:', 'arch:', 'alert:', 'fx:']) {
+    for (const prefix of ['act:', 'arch:', 'alert:', 'fx:', 'out:']) {
       for (const e of await store.list(prefix)) await store.del(e.key);
     }
     const now = clock();
@@ -355,7 +444,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     for (const item of demoBaseline(now)) {
       const key = await jira.createIssue({ summary: item.summary, description: `${item.kind === 'permit' ? 'Permit to work' : 'Work order'} created by the PermitLock demo.` });
       let rec = {
-        key, summary: item.summary, kind: item.kind, hazard: item.hazard, zoneId: item.zoneId, start: item.start, end: item.end,
+        key, summary: item.summary, kind: item.kind, hazard: item.hazard, zoneId: item.zoneId, equipmentId: item.equipmentId || null, start: item.start, end: item.end,
         sopPageId: withSop && item.sop ? item.sop : null, status: item.kind === 'permit' ? 'requested' : 'scheduled',
         requestedBy: item.requester.id, requestedByName: item.requester.name, acknowledged: [], notified: [], suspension: null, createdAt: now, demo: true,
         audit: [{ at: now, by: item.requester.name, action: item.kind === 'permit' ? 'REQUESTED' : 'SCHEDULED', note: 'Demo data' }],
@@ -364,6 +453,8 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
         let sopVersion = null;
         if (rec.sopPageId) sopVersion = (await jira.getPageVersion(rec.sopPageId).catch(() => ({}))).version ?? null;
         rec = life.approve(rec, { by: item.approver.id, byName: item.approver.name, now, evaluation: evaluate(rec, acts, s, now), acknowledge: [], sopVersion });
+        if (item.signOn) rec = life.signOn(rec, { by: item.requester.id, byName: item.requester.name, now, evaluation: evaluate(rec, acts, s, now) });
+        if (item.locks) rec = life.applyLocks(rec, { by: item.requester.id, byName: item.requester.name, now, note: item.locks });
       }
       acts.push(rec);
       await store.set(`act:${key}`, { ...rec, rev: 1 });
@@ -383,5 +474,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return board(undefined, user);
   }
 
-  return { board, redact, ingest, getIssue, register, approve, close, cancel, checkZone, monitor, seedDemo, simulate, alerts, site, activities };
+  return { board, redact, ingest, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }

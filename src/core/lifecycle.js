@@ -22,6 +22,9 @@ export function approve(permit, ctx) {
   if (!['requested', 'suspended'].includes(permit.status)) {
     throw new LifecycleError('BAD_STATE', `Cannot approve a permit that is ${permit.status}.`);
   }
+  if (permit.suspension?.stopConfirmed === false) {
+    throw new LifecycleError('STOP_UNCONFIRMED', 'Someone must confirm the area is stopped and made safe before re-approval.');
+  }
   if (ctx.by === permit.requestedBy) {
     throw new LifecycleError('SELF_APPROVAL', 'The requester cannot approve their own permit.');
   }
@@ -51,9 +54,41 @@ export function approve(permit, ctx) {
   );
 }
 
-export function activate(permit, now) {
-  return withAudit(permit, { at: now, by: 'PermitLock', action: 'ACTIVATED', note: 'Permit window opened' }, { status: 'active' });
+/** The holder signs on at the work face. Only a ready permit, inside its window, with no BLOCK now. */
+export function signOn(permit, ctx) {
+  if (permit.status !== 'approved') throw new LifecycleError('BAD_STATE', `Cannot sign on to a permit that is ${permit.status}.`);
+  const t = new Date(ctx.now).getTime();
+  if (t < new Date(permit.start).getTime() || t >= new Date(permit.end).getTime()) {
+    throw new LifecycleError('OUTSIDE_WINDOW', 'Sign on only inside the permit window.');
+  }
+  if (ctx.evaluation.verdict === 'BLOCK') throw new LifecycleError('BLOCKED', 'Site conditions changed: there is a blocking conflict right now.');
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'SIGNED_ON', note: 'Work started' },
+    { status: 'active', signedOnBy: ctx.by, signedOnByName: ctx.byName || ctx.by, signedOnAt: ctx.now });
 }
+
+export function applyLocks(permit, ctx) {
+  if (permit.status !== 'active') throw new LifecycleError('BAD_STATE', 'Sign on before applying locks or isolations.');
+  if (permit.locks === 'applied') throw new LifecycleError('BAD_STATE', 'Locks are already recorded as applied.');
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'LOCKS_APPLIED', note: ctx.note || '' }, { locks: 'applied', locksAppliedAt: ctx.now });
+}
+
+export function removeLocks(permit, ctx) {
+  if (permit.locks !== 'applied') throw new LifecycleError('BAD_STATE', 'No locks are recorded on this permit.');
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'LOCKS_REMOVED', note: ctx.note || '' }, { locks: 'removed', locksRemovedAt: ctx.now });
+}
+
+/** After a STOP WORK, the holder confirms the area is stopped and made safe. */
+export function confirmStop(permit, ctx) {
+  if (permit.status !== 'suspended' || permit.suspension?.stopConfirmed !== false) {
+    throw new LifecycleError('BAD_STATE', 'There is no stop-work order waiting for confirmation.');
+  }
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'STOP_CONFIRMED', note: ctx.note || 'Stopped and made safe' },
+    { suspension: { ...permit.suspension, stopConfirmed: true, stopConfirmedBy: ctx.byName || ctx.by, stopConfirmedAt: ctx.now } });
+}
+
+const locked = (r, what) => {
+  if (r.locks === 'applied') throw new LifecycleError('LOCKS_APPLIED', `Remove and record the locks before ${what}.`);
+};
 
 export function expire(permit, now) {
   return withAudit(permit, { at: now, by: 'PermitLock', action: 'EXPIRED', note: 'Permit window closed' }, { status: 'expired' });
@@ -63,23 +98,29 @@ export function suspend(permit, now, reason, conflicts = []) {
   return withAudit(
     permit,
     { at: now, by: 'PermitLock', action: 'SUSPENDED', note: reason },
-    { status: 'suspended', suspension: { reason, at: now, conflicts, wasActive: permit.status === 'active' } },
+    // Only work that was actually under way needs someone to confirm it stopped.
+    { status: 'suspended', suspension: { reason, at: now, conflicts, wasActive: permit.status === 'active', stopConfirmed: permit.status === 'active' ? false : null, escalations: 0 } },
   );
 }
 
 export function close(record, ctx) {
+  locked(record, 'signing off');
+  if (record.status === 'suspended' && record.suspension?.stopConfirmed === false) {
+    throw new LifecycleError('STOP_UNCONFIRMED', 'Confirm the stop-work order first.');
+  }
   const allowed = record.kind === 'permit' ? ['approved', 'active', 'suspended'] : ['scheduled'];
   if (!allowed.includes(record.status)) {
     throw new LifecycleError('BAD_STATE', `Cannot close something that is ${record.status}.`);
   }
   return withAudit(
     record,
-    { at: ctx.now, by: ctx.byName || ctx.by, action: 'CLOSED', note: ctx.note || 'Work complete' },
+    { at: ctx.now, by: ctx.byName || ctx.by, action: record.kind === 'permit' ? 'SIGNED_OFF' : 'CLOSED', note: ctx.note || (record.kind === 'permit' ? 'Area made safe' : 'Work complete') },
     { status: record.kind === 'permit' ? 'closed' : 'done' },
   );
 }
 
 export function cancel(record, ctx) {
+  locked(record, 'cancelling');
   const allowed = record.kind === 'permit' ? ['requested'] : ['scheduled'];
   if (!allowed.includes(record.status)) {
     throw new LifecycleError('BAD_STATE', `Cannot cancel something that is ${record.status}.`);

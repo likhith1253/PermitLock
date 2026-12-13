@@ -11,7 +11,8 @@ test('every rule references known hazards', () => {
   for (const r of RULES) {
     assert.ok(HAZARDS[r.a] && HAZARDS[r.b], r.id);
     assert.ok(['BLOCK', 'WARN'].includes(r.severity));
-    assert.ok(['ZONE', 'ADJACENT', 'SITE'].includes(r.scope));
+    assert.ok(['ZONE', 'ADJACENT', 'SITE', 'DEPENDENT'].includes(r.scope));
+    if (r.scope === 'DEPENDENT') assert.ok(['feeds', 'cools', 'protects'].includes(r.edge), r.id);
   }
 });
 

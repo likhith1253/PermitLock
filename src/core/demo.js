@@ -29,13 +29,13 @@ export function demoBaseline(now) {
   const { ravi, sam, priya, mei } = DEMO_PEOPLE;
   return [
     { ref: 'hotwork', kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH1', start: iso(hour - H), end: iso(hour + 5 * H),
-      summary: 'Weld cable-tray support brackets, row C', requester: ravi, approver: priya, sop: 'hot-work' },
-    { ref: 'loto', kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: iso(hour + H), end: iso(hour + 4 * H),
-      summary: 'Isolate PDU-A3 for breaker replacement', requester: sam, approver: priya },
-    { ref: 'chiller', kind: 'permit', hazard: 'COOLING_SHUTDOWN', zoneId: 'CHL', start: iso(day(2, 14)), end: iso(day(2, 18)),
+      summary: 'Weld cable-tray support brackets, row C', requester: ravi, approver: priya, sop: 'hot-work', signOn: true },
+    { ref: 'loto', kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'DH1', equipmentId: 'PDU-A3', start: iso(hour - H), end: iso(hour + 4 * H),
+      summary: 'Isolate PDU-A3 for breaker replacement', requester: sam, approver: priya, signOn: true, locks: 'Breaker CB-7 locked off, lock L-112' },
+    { ref: 'chiller', kind: 'permit', hazard: 'COOLING_SHUTDOWN', zoneId: 'CHL', equipmentId: 'CH-2', start: iso(day(2, 14)), end: iso(day(2, 18)),
       summary: 'Chiller CH-2 compressor overhaul', requester: mei, approver: priya },
     { ref: 'battery', kind: 'permit', hazard: 'BATTERY_WORK', zoneId: 'UPS', start: iso(day(1, 9)), end: iso(day(1, 12)),
-      summary: 'Replace VRLA battery string 4 on UPS-B', requester: ravi },
+      summary: 'Replace VRLA battery string 4 on UPS-1', equipmentId: 'UPS-1', requester: ravi },
     { ref: 'scan', kind: 'workorder', hazard: 'INSPECTION', zoneId: 'DH2', start: iso(hour), end: iso(hour + 2 * H),
       summary: 'Quarterly thermal scan, Data Hall 2', requester: sam },
     { ref: 'refrigerant', kind: 'workorder', hazard: 'REFRIGERANT_WORK', zoneId: 'ROOF', start: iso(day(1, 13)), end: iso(day(1, 15)),
@@ -46,11 +46,11 @@ export function demoBaseline(now) {
 /** Scripted site changes that happen after approval. Each one should pull a permit. */
 export const DEMO_EVENTS = {
   fire: {
-    title: 'Fire team impairs sprinklers in Data Hall 1',
-    explain: 'Hot work is running in DH1. Fire protection there is about to be taken out of service.',
+    title: 'Fire team isolates the DH1 pre-action valve',
+    explain: 'The valve sits in the Mechanical Room, but it protects Data Hall 1, where hot work is running.',
     build: (now) => {
       const { t } = anchors(now);
-      return { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'DH1', start: iso(t + 0.5 * H), end: iso(t + 3 * H),
+      return { kind: 'workorder', hazard: 'FIRE_SUPPRESSION_IMPAIRMENT', zoneId: 'MER', equipmentId: 'PA-DH1', start: iso(t + 0.5 * H), end: iso(t + 3 * H),
         summary: 'Isolate pre-action sprinkler zone DH1-PA2 for valve replacement', requester: DEMO_PEOPLE.mei };
     },
   },
@@ -59,16 +59,16 @@ export const DEMO_EVENTS = {
     explain: 'The test lands inside the chiller shutdown approved two days ahead.',
     build: (now) => {
       const { day } = anchors(now);
-      return { kind: 'workorder', hazard: 'GENERATOR_TEST', zoneId: 'GEN', start: iso(day(2, 16)), end: iso(day(2, 17)),
-        summary: 'Monthly generator load-bank test, GEN-2', requester: DEMO_PEOPLE.sam };
+      return { kind: 'workorder', hazard: 'GENERATOR_TEST', zoneId: 'GEN', equipmentId: 'GEN-1', start: iso(day(2, 16)), end: iso(day(2, 17)),
+        summary: 'Monthly generator load-bank test, GEN-1', requester: DEMO_PEOPLE.sam };
     },
   },
   energise: {
-    title: 'Switching scheduled in Electrical Room A',
-    explain: 'Someone plans to re-energise a busway in the room where PDU-A3 is locked out.',
+    title: 'Switching scheduled on busway BW-4',
+    explain: 'BW-4 is in Electrical Room A. It feeds PDU-A3 in Data Hall 1, which is locked out.',
     build: (now) => {
       const { hour } = anchors(now);
-      return { kind: 'workorder', hazard: 'ENERGISATION', zoneId: 'ERA', start: iso(hour + 2 * H), end: iso(hour + 3 * H),
+      return { kind: 'workorder', hazard: 'ENERGISATION', zoneId: 'ERA', equipmentId: 'BW-4', start: iso(hour + 2 * H), end: iso(hour + 3 * H),
         summary: 'Re-energise busway BW-4 after maintenance', requester: DEMO_PEOPLE.ravi };
     },
   },

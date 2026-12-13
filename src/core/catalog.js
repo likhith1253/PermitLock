@@ -17,7 +17,8 @@ export const HAZARDS = {
   INSPECTION: { label: 'Inspection / walkdown', hint: 'Visual checks, low risk', permit: false },
 };
 
-// scope: ZONE = same zone, ADJACENT = same or neighbouring zone, SITE = anywhere on site
+// scope: ZONE = same zone, ADJACENT = same or neighbouring zone, SITE = anywhere on site,
+// DEPENDENT = connected through the site's equipment graph
 export const RULES = [
   { id: 'R01', a: 'HOT_WORK', b: 'FIRE_SUPPRESSION_IMPAIRMENT', scope: 'ZONE', severity: 'BLOCK',
     reason: 'Hot work needs working fire protection, and suppression in this zone is impaired.', ref: 'NFPA 51B' },
@@ -49,9 +50,18 @@ export const RULES = [
     reason: 'Underfloor work near isolated cabling; confirm which circuits are dead.', ref: 'NFPA 70E' },
   { id: 'R15', a: 'ELECTRICAL_LOTO', b: 'ELECTRICAL_LOTO', scope: 'ZONE', severity: 'WARN',
     reason: 'Two isolations in one room; coordinate lock points so one release cannot energise the other.', ref: 'OSHA 29 CFR 1910.147' },
+  // DEPENDENT: "a" is upstream of "b" along the named edge, in any room.
+  { id: 'R16', a: 'ENERGISATION', b: 'ELECTRICAL_LOTO', scope: 'DEPENDENT', edge: 'feeds', severity: 'BLOCK',
+    reason: 'Switching upstream equipment can back-feed the isolated circuit downstream.', ref: 'OSHA 29 CFR 1910.147(d); NFPA 70E 120' },
+  { id: 'R17', a: 'GENERATOR_TEST', b: 'ELECTRICAL_LOTO', scope: 'DEPENDENT', edge: 'feeds', severity: 'BLOCK',
+    reason: 'The generator test transfers load onto the path that feeds the isolated equipment.', ref: 'OSHA 29 CFR 1910.147(d); NFPA 110' },
+  { id: 'R18', a: 'FIRE_SUPPRESSION_IMPAIRMENT', b: 'HOT_WORK', scope: 'DEPENDENT', edge: 'protects', severity: 'BLOCK',
+    reason: 'The impaired system is the one that protects this area, even though it sits elsewhere.', ref: 'NFPA 51B; NFPA 25 ch. 15' },
+  { id: 'R19', a: 'COOLING_SHUTDOWN', b: 'BATTERY_WORK', scope: 'DEPENDENT', edge: 'cools', severity: 'WARN',
+    reason: 'The cooling unit serving this room is out; battery work raises heat load without spare cooling.', ref: 'Concurrent maintainability (site MOP)' },
 ];
 
 /** Rules that apply between two hazard types (order-independent). */
-export function rulesFor(h1, h2) {
-  return RULES.filter((r) => (r.a === h1 && r.b === h2) || (r.a === h2 && r.b === h1));
+export function rulesFor(h1, h2, rules = RULES) {
+  return rules.filter((r) => (r.a === h1 && r.b === h2) || (r.a === h2 && r.b === h1));
 }
