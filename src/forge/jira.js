@@ -1,4 +1,5 @@
 import { asApp, asUser, route } from '@forge/api';
+import { forgeStore } from './store.js';
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
@@ -29,15 +30,8 @@ export function forgeJira() {
   let fieldIds;
   // Forge fields get a customfield_NNNNN id per site; find them by module key once per invocation.
   async function fields() {
-    if (!fieldIds) {
-      const all = await call('GET', route`/rest/api/3/field`);
-      fieldIds = {};
-      for (const [k, mk] of Object.entries(FIELD_KEYS)) {
-        const f = all.find((x) => String(x.schema?.custom || '').endsWith(`/${mk}`) || String(x.key || '').endsWith(`__${mk}`));
-        if (f) fieldIds[k] = f.id;
-      }
-      fieldIds.flagged = all.find((x) => x.name === 'Flagged')?.id;
-    }
+    // The app cannot see its own fields in the field search, so ids are learned from a signed-in user (learnFields).
+    if (!fieldIds) fieldIds = (await forgeStore.get('fieldIds')) || {};
     return fieldIds;
   }
   async function issueId(key) {
@@ -47,7 +41,7 @@ export function forgeJira() {
   // App-owned fields are written through the app field API, which needs no screen configuration.
   async function setAppField(key, field, value) {
     const id = (await fields())[field];
-    if (!id) return;
+    if (!id) throw new Error(`PermitLock field ${field} not known yet; a Jira admin needs to open the PermitLock page once`);
     await call('PUT', route`/rest/api/3/app/field/${id}/value`, { updates: [{ issueIds: [Number(await issueId(key))], value }] });
   }
   async function transitionWhere(key, test) {
@@ -155,4 +149,27 @@ export function forgeJira() {
       return { version: page.version?.number ?? null, title: page.title };
     },
   };
+}
+
+/** Find PermitLock's field ids by looking as the signed-in user, and remember them for triggers. */
+export async function learnFields() {
+  if (await forgeStore.get('fieldIds')) return;
+  const all = [];
+  // Jira caps the page size (50 today), so step by what actually came back.
+  for (let at = 0; ; ) {
+    const res = await asUser().requestJira(route`/rest/api/3/field/search?type=custom&maxResults=50&startAt=${at}`, { headers: JSON_HEADERS });
+    if (!res.ok) return;
+    const page = await res.json();
+    const got = page.values || [];
+    all.push(...got);
+    at += got.length;
+    if (page.isLast !== false || !got.length) break;
+  }
+  const ids = {};
+  for (const [k, mk] of Object.entries(FIELD_KEYS)) {
+    const f = all.find((x) => String(x.schema?.custom || '').endsWith(`/${mk}`));
+    if (f) ids[k] = f.id;
+  }
+  ids.flagged = all.find((x) => x.name === 'Flagged')?.id;
+  if (Object.keys(FIELD_KEYS).every((k) => ids[k])) await forgeStore.set('fieldIds', ids);
 }

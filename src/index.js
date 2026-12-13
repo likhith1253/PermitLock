@@ -2,7 +2,7 @@ import * as resolverPkg from '@forge/resolver';
 import { createService, ServiceError } from './core/service.js';
 import { HAZARDS } from './core/catalog.js';
 import { forgeStore } from './forge/store.js';
-import { forgeJira } from './forge/jira.js';
+import { learnFields, forgeJira } from './forge/jira.js';
 
 const service = () => createService({ store: forgeStore, jira: forgeJira() });
 const userOf = (context) => ({ id: context.accountId });
@@ -21,7 +21,10 @@ const safe = (fn) => async (req) => {
 // @forge/resolver is CommonJS; its class lands on .default or .default.default depending on the bundler.
 const Resolver = resolverPkg.default?.default || resolverPkg.default;
 const resolver = new Resolver();
-resolver.define('getBoard', safe(({ payload, context }) => service().board(payload?.at, userOf(context))));
+resolver.define('getBoard', safe(async ({ payload, context }) => {
+  await learnFields().catch((e) => console.warn(`learn fields: ${e.message}`));
+  return service().board(payload?.at, userOf(context));
+}));
 resolver.define('getIssue', safe(({ payload, context }) => service().getIssue(payload?.key || context.extension?.issue?.key, userOf(context))));
 resolver.define('register', safe(({ payload, context }) => service().register(payload.key || context.extension?.issue?.key, payload.input, userOf(context))));
 resolver.define('approve', safe(({ payload, context }) => service().approve(payload.key, userOf(context), payload.acknowledge || [])));
@@ -45,8 +48,8 @@ export async function onIssueEvent(event) {
     await forgeStore.del(`arch:${key}`);
   } else if (key) {
     // Any issue with PermitLock fields (or zone-/hazard- labels) joins the site picture on its own.
-    const work = await forgeJira().readWork(key).catch((e) => console.warn(`read ${key}: ${e.message}`));
-    if (work) await service().ingest(key, work).catch((e) => console.warn(`ingest ${key}: ${e.message}`));
+    const work = await forgeJira().readWork(key).catch(async (e) => { console.warn(`read ${key}: ${e.message}`); await service().syncFailed(key, e); });
+    if (work) await service().ingest(key, work).catch(async (e) => { console.warn(`ingest ${key}: ${e.message}`); await service().syncFailed(key, e); });
   }
   if (key && event.eventType !== 'avi:jira:deleted:issue' && event?.issue?.fields?.status?.statusCategory?.key === 'done') {
     const rec = await forgeStore.get(`act:${key}`);

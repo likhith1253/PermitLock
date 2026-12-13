@@ -63,6 +63,7 @@ export default function Board() {
 
   return (
     <div className="board">
+      {data.syncError && <div className="banner warn small">Last Jira sync problem ({data.syncError.key}, {time(data.syncError.at)}): {data.syncError.message}</div>}
       <header className="board-header">
         <div className="brand">
           <img src="./logo.svg" alt="" width="28" height="28" />

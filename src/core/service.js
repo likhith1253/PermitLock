@@ -107,8 +107,12 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       await jira.syncState?.(rec.key, stateOf(rec));
     } catch (e) {
       console.warn(`state sync ${rec.key}: ${e.message}`);
+      await syncFailed(rec.key, e);
     }
   }
+
+  // Kept so the board can show it: site admins may not see Forge logs.
+  const syncFailed = (key, e) => store.set('syncError', { key, message: String(e.message).slice(0, 300), at: clock() }).catch(() => {});
 
   async function userName(accountId) {
     if (!accountId) return 'Unknown';
@@ -304,6 +308,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
         await jira.writeWork?.(key, rec);
       } catch (e) {
         console.warn(`field write ${key}: ${e.message}`);
+        await syncFailed(key, e);
       }
     }
     if (!existing || stateOf(existing) !== stateOf(rec)) await mirror(rec);
@@ -456,7 +461,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
       }
     }
     upcoming.sort((x, y) => ms(x.window.start) - ms(y.window.start));
-    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: RULES, items, zones, upcoming, alerts: await alerts() }, user);
+    return redact({ now, at: atIso, site: s, hazards: HAZARDS, rules: RULES, items, zones, upcoming, alerts: await alerts(), syncError: await store.get('syncError') }, user);
   }
 
   /** Create the demo scenario as real issues. Only over an empty store or earlier demo data. */
@@ -505,5 +510,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     return board(undefined, user);
   }
 
-  return { board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  return { syncFailed, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }
