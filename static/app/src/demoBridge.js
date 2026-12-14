@@ -24,7 +24,7 @@ const handlers = {
   handover: async (p) => { const r = await svc.read(p.key); return svc.handover(p.key, { id: r.signedOnBy, name: r.signedOnByName }, p); },
   acceptHandover: async (p) => { const r = await svc.read(p.key); return svc.acceptHandover(p.key, { id: r.handoverTo, name: r.handoverToName }); },
   dismissSyncError: () => svc.dismissSyncError(you).then(() => ({ ok: true })),
-  sitePermits: async () => (await svc.activities()).map((a) => ({ ...handoverFacts(a, svc.stateOf(a)), key: a.key, summary: a.summary, zoneId: a.zoneId })),
+  sitePermits: async () => ({ rows: (await svc.activities()).map((a) => ({ ...handoverFacts(a, svc.stateOf(a)), key: a.key, summary: a.summary, zoneId: a.zoneId })), timezone: (await svc.settings()).timezone }),
   confirmStop: (p) => svc.confirmStop(p.key, you, p.note),
   nextSafeWindow: (p) => svc.nextSafeWindow(p),
   checkZone: (p) => svc.checkZone(p),

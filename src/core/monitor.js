@@ -40,6 +40,11 @@ export function runMonitor(acts, site, now, sopStatus = {}, { rules, escalationM
       }
       continue;
     }
+    // A request nobody approved before its window ended is dead: drop it from the approval queue.
+    if (act.status === 'requested' && !act.stillWorking && ms(act.end) <= t) {
+      changed.push({ ...life.expire(act, now), audit: [...(act.audit || []), { at: now, by: 'PermitLock', action: 'EXPIRED', note: 'Window ended before approval' }] });
+      continue;
+    }
     if (act.status !== 'approved' && act.status !== 'active') continue;
 
     const cycle = act.approvedAt || '';

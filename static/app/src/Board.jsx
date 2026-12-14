@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Panel, { Verdict, WorkForm } from './Panel.jsx';
-import { call, when, ago, windowText, ms, time, day, isDemo, relationText } from './lib.js';
+import { call, when, ago, windowText, ms, time, day, isDemo, relationText, toLocalInput, fromLocalInput } from './lib.js';
 
 const H = 3600_000;
 const RANGE_BACK = 6 * H;
@@ -311,7 +311,7 @@ function ZoneMap({ data, onPick }) {
         return (
           <g key={i.key + c.otherKey} className={`dep dep-${c.severity}`}>
             <line x1={x1} y1={y1} x2={x2} y2={y2} markerEnd="url(#dep-arrow)" />
-            <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 8} textAnchor="middle" className="dep-label">{c.edge}: {up ? i.key : c.otherKey} → {up ? c.otherKey : i.key}</text>
+            <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 8} textAnchor="middle" className="dep-label">{c.edge}<title>{c.edge}: {up ? i.key : c.otherKey} → {up ? c.otherKey : i.key}</title></text>
           </g>
         );
       })}
@@ -331,16 +331,16 @@ function Timeline({ data, at, onPick }) {
   const rows = zones.length ? zones : data.site.zones.slice(0, 3);
   const height = 30 + rows.length * rowH;
   const ticks = [];
-  const midnight = new Date(t0);
-  midnight.setHours(0, 0, 0, 0); // local midnight and noon, not UTC
-  for (let t = midnight.getTime(); t < t1; t += 12 * H) if (t >= t0) ticks.push(t);
+  // Midnight and noon at the site, not in the viewer's timezone.
+  const midnight = ms(fromLocalInput(`${toLocalInput(new Date(t0).toISOString()).slice(0, 10)}T00:00`));
+  for (let t = midnight; t < t1; t += 12 * H) if (t >= t0) ticks.push(t);
 
   return (
     <svg className="timeline" viewBox={`0 0 ${W} ${height}`}>
       {ticks.map((t) => (
         <g key={t}>
           <line x1={x(t)} x2={x(t)} y1={20} y2={height} className="tick" />
-          <text x={x(t) + 3} y={14} className="tick-label">{new Date(t).getHours() === 0 ? day(new Date(t).toISOString()) : time(new Date(t).toISOString())}</text>
+          <text x={x(t) + 3} y={14} className="tick-label">{toLocalInput(new Date(t).toISOString()).endsWith('T00:00') ? day(new Date(t).toISOString()) : time(new Date(t).toISOString())}</text>
         </g>
       ))}
       {rows.map((z, r) => {
@@ -358,7 +358,7 @@ function Timeline({ data, at, onPick }) {
               <g key={i.key} onClick={() => onPick(i.key)} className="bar-g">
                 <rect x={x(ms(i.start))} width={Math.max(4, x(ms(i.end)) - x(ms(i.start)))} y={y + 6} height={rowH - 12} rx="4" className={`bar k-${i.kind} s-${i.status}`} />
                 <title>{`${i.key} ${i.summary}\n${i.hazardLabel} · ${windowText(i, data.now)} · ${i.status}`}</title>
-                {x(ms(i.end)) - x(ms(i.start)) > 60 && <text x={x(ms(i.start)) + 5} y={y + 19} className="bar-label">{i.key}</text>}
+                {x(ms(i.end)) - x(ms(i.start)) > 60 && <text x={x(ms(i.start)) + 5} y={y + 19} className="bar-label">{i.signal ? i.source : i.key}</text>}
               </g>
             ))}
           </g>

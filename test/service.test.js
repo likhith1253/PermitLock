@@ -581,3 +581,14 @@ test('SAFE WINDOW: a suggestion after a locked isolation says it assumes the loc
   assert.equal(r.start, t.at(2));
   assert.deepEqual(r.assumes, [lo]);
 });
+
+test('EXPIRY: a request nobody approved drops out once its window has passed', async () => {
+  const t = setup();
+  const key = await t.jira.createIssue({ summary: 'late' });
+  await t.svc.register(key, { kind: 'permit', hazard: 'HOT_WORK', zoneId: 'DH2', start: t.at(1), end: t.at(3) }, ravi);
+  t.advance(4);
+  await t.svc.monitor();
+  const a = (await t.svc.getIssue(key, priya)).activity;
+  assert.equal(a.status, 'expired');
+  assert.equal(a.audit.at(-1).note, 'Window ended before approval');
+});

@@ -650,17 +650,14 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     if (live.length) {
       throw new ServiceError('NOT_DEMO', `PermitLock already tracks real work on this site (${live.map((e) => e.value.key).slice(0, 5).join(', ')}), so the demo will not reset it.`);
     }
-    for (const prefix of ['act:', 'arch:']) {
-      for (const e of await store.list(prefix)) {
-        if (!e.value.demo) continue;
-        // Resolve the old demo ticket in Jira so resets don't pile up open issues.
-        if (!e.value.signal) await jira.finishWork?.(e.value.key).catch(() => {});
-        await store.del(e.key);
-      }
-    }
-    for (const prefix of ['alert:', 'fx:', 'out:']) {
-      for (const e of await store.list(prefix)) await store.del(e.key);
-    }
+    // In parallel: resolvers are cut off after 25 seconds.
+    const old = [...await store.list('act:'), ...await store.list('arch:')].filter((e) => e.value.demo);
+    await Promise.all(old.map(async (e) => {
+      // Resolve the old demo ticket in Jira so resets don't pile up open issues.
+      if (!e.value.signal) await jira.finishWork?.(e.value.key).catch(() => {});
+      await store.del(e.key);
+    }));
+    for (const prefix of ['alert:', 'fx:', 'out:']) await Promise.all((await store.list(prefix)).map((e) => store.del(e.key)));
     const now = clock();
     const s = await site();
     const acts = [];

@@ -123,7 +123,9 @@ export function suspend(permit, now, reason, conflicts = []) {
     permit,
     { at: now, by: 'PermitLock', action: 'SUSPENDED', note: reason },
     // Only work that was actually under way needs someone to confirm it stopped.
-    { status: 'suspended', suspension: { reason, at: now, conflicts, wasActive: permit.status === 'active', stopConfirmed: permit.status === 'active' ? false : null, escalations: 0 } },
+    { status: 'suspended', suspension: { reason, at: now, conflicts, wasActive: permit.status === 'active', stopConfirmed: permit.status === 'active' ? false : null, escalations: 0 },
+      // A pull voids any handover offered before it.
+      handoverTo: null, handoverToName: null, handoverNote: null },
   );
 }
 
