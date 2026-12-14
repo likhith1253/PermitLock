@@ -56,7 +56,7 @@ export function fakeJira({ project = 'OPS', pages = { 'hot-work': 3 }, approvers
       return keys.filter((k) => !hidden.includes(k));
     },
     async findUsers(query) {
-      return [{ id: 'demo:picard', name: 'Jean-Luc Picard' }, { id: 'demo:torres', name: "B'Elanna Torres" }, { id: 'demo:geordi', name: 'Geordi La Forge' }].filter((u) => u.name.toLowerCase().includes(String(query).toLowerCase()));
+      return [{ id: 'demo:jared', name: 'Jared Dunn' }, { id: 'demo:richard', name: 'Richard Hendricks' }, { id: 'demo:gilfoyle', name: 'Bertram Gilfoyle' }].filter((u) => u.name.toLowerCase().includes(String(query).toLowerCase()));
     },
     async isAdmin(user) {
       return !approvers || approvers.includes(user.id);
