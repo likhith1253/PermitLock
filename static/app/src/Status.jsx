@@ -10,11 +10,12 @@ const LABEL = { SUSPENDED: 'Pulled (stop work)', 'LOCKS APPLIED': 'Locks applied
 const notes = (r) => [
   r.stopUnconfirmed && 'Stop not confirmed: check the work has stopped',
   r.pulledFor && `Pulled: ${r.pulledFor}`,
-  r.locksSince && `Locks on since ${when(r.locksSince)}`,
+  r.isolationUnverified && 'Isolation not verified: nobody has proved it dead',
+  r.locksSince && `Locks on since ${when(r.locksSince)}${r.locks ? `: ${r.locks}` : ''}`,
   r.holder && `Held by ${r.holder}${r.end ? ` until ${when(r.end)}` : ''}`,
   r.handoverTo && `Handover to ${r.handoverTo} waiting: ${r.handoverNote}`,
 ].filter(Boolean);
-const attention = (r) => r.stopUnconfirmed || !!r.handoverTo;
+const attention = (r) => r.stopUnconfirmed || !!r.handoverTo || r.isolationUnverified;
 
 export default function Status() {
   const [rows, setRows] = useState(null);

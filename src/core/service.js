@@ -1,6 +1,6 @@
 import { HAZARDS, RULES } from './catalog.js';
 import { DEFAULT_SITE } from './site.js';
-import { evaluate, validateActivity, ms, isLiveHazard, endOf } from './engine.js';
+import { evaluate, validateActivity, ms, isLiveHazard, endOf, downstream } from './engine.js';
 import * as life from './lifecycle.js';
 import { runMonitor } from './monitor.js';
 import { demoBaseline, DEMO_EVENTS, DEMO_SIGNAL } from './demo.js';
@@ -23,6 +23,8 @@ export function handoverFacts(rec, state) {
     state, zone: rec.zoneId || null, hazard: rec.hazard || null, kind: rec.kind || null,
     end: rec.end || null, holder: rec.status === 'active' ? rec.signedOnByName || null : null,
     locksSince: rec.locks === 'applied' ? rec.locksAppliedAt || null : null,
+    locks: rec.locks === 'applied' ? (rec.isolation?.points || []).map((p) => `${p.label} (${p.lockNo})`).join('; ').slice(0, 300) || null : null,
+    isolationUnverified: rec.locks === 'applied' && !!rec.isolation && !rec.isolation.verifiedAt,
     stopUnconfirmed: rec.suspension?.stopConfirmed === false,
     pulledFor: rec.status === 'suspended' ? String(rec.suspension?.reason || '').slice(0, 200) || null : null,
     handoverTo: rec.handoverToName || null, handoverNote: rec.handoverNote || null,
@@ -388,8 +390,47 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     await Promise.resolve(jira.startWork?.(key)).catch((e) => console.warn(`start ${key}: ${e.message}`));
     return view;
   }
-  const applyLocks = (key, user, note) => transition(key, user, 'edit', async (rec) => life.applyLocks(rec, { ...(await who(user)), note }));
+  async function applyLocks(key, user, points) {
+    // One physical lock can only hold one isolation at a time.
+    const inUse = new Map((await activities()).filter((r) => r.key !== key && r.locks === 'applied')
+      .flatMap((r) => (r.isolation?.points || []).map((p) => [p.lockNo.toUpperCase(), r.key])));
+    const clash = (points || []).find((p) => inUse.has(String(p.lockNo || '').trim().toUpperCase()));
+    if (clash) throw new ServiceError('INVALID', `Lock ${clash.lockNo} is already fitted on ${inUse.get(String(clash.lockNo).trim().toUpperCase())}.`);
+    const out = await transition(key, user, 'edit', async (rec) => life.applyLocks(rec, { ...(await who(user)), points }));
+    const iso = out.activity.isolation;
+    await jira.comment(key, [`🔒 PermitLock: isolation applied by ${iso.appliedByName}. Not yet verified: do not start work until a second person proves it dead.`,
+      ...iso.points.map((p) => `• ${p.label}, lock ${p.lockNo}`)].join('\n')).catch(() => {});
+    return out;
+  }
+  const verifyIsolation = (key, user, note) => transition(key, user, 'edit', async (rec) => life.verifyIsolation(rec, { ...(await who(user)), note }));
   const removeLocks = (key, user, note) => transition(key, user, 'edit', async (rec) => life.removeLocks(rec, { ...(await who(user)), note }));
+
+  /** Isolation points to consider for a permit: its equipment and every supply route back to source. Suggestions only. */
+  async function suggestIsolation(key, user) {
+    await authorize(key, user, 'view');
+    const rec = await getAct(key);
+    const s = await site();
+    const name = (id) => s.equipment.find((e) => e.id === id)?.name || id;
+    if (!rec.equipmentId) return { points: [], note: 'Pick the equipment on this permit to get suggested isolation points.' };
+    const up = [];
+    const queue = [rec.equipmentId];
+    while (queue.length) {
+      const n = queue.shift();
+      for (const e of s.edges) if (e.type === 'feeds' && e.to === n && !up.includes(e.from)) { up.push(e.from); queue.push(e.from); }
+    }
+    const points = [
+      { equipmentId: rec.equipmentId, label: `${name(rec.equipmentId)}: main isolator` },
+      ...up.slice(0, 1).map((id) => ({ equipmentId: id, label: `${name(id)}: outgoing feed to ${name(rec.equipmentId)}` })),
+    ];
+    // Isolating a feeder at its source also kills everything else it supplies.
+    const alsoDead = up.length ? [...downstream(s, up[0], 'feeds')].filter((id) => id !== rec.equipmentId && s.equipment.some((e) => e.id === id)).map(name) : [];
+    return {
+      points,
+      sources: up.map(name),
+      note: `Supply route: ${[...up].reverse().map(name).concat(name(rec.equipmentId)).join(' → ')}. Check for other sources (A/B feeds, bypass, generator) and stored energy such as UPS batteries before you trust this list.`
+        + (alsoDead.length ? ` Isolating at ${name(up[0])} itself would also cut ${alsoDead.join(', ')}: isolate the outgoing way only.` : ''),
+    };
+  }
   const handover = (key, user, { to, toName, note } = {}) => transition(key, user, 'edit', async (rec) => life.offerHandover(rec, { ...(await who(user)), to, toName: toName || (to && (await userName(to))), note }));
   const acceptHandover = (key, user) => transition(key, user, 'edit', async (rec) => life.acceptHandover(rec, await who(user)));
   const confirmStop = (key, user, note) => transition(key, user, 'edit', async (rec) => life.confirmStop(rec, { ...(await who(user)), note }));
@@ -675,7 +716,7 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
         const at = item.close ? item.start : now; // a job already signed off happened at its own time
         rec = life.approve(rec, { by: item.approver.id, byName: item.approver.name, now: at, evaluation: evaluate(rec, acts, s, at), acknowledge: [], sopVersion });
         if (item.signOn) rec = life.signOn(rec, { by: item.requester.id, byName: item.requester.name, now: at, evaluation: evaluate(rec, acts, s, at) });
-        if (item.locks) rec = life.applyLocks(rec, { by: item.requester.id, byName: item.requester.name, now, note: item.locks });
+        if (item.locks) rec = life.applyLocks(rec, { by: item.requester.id, byName: item.requester.name, now, points: item.locks });
         if (item.handover) rec = life.offerHandover(rec, { by: item.requester.id, byName: item.requester.name, now, to: item.handover.to.id, toName: item.handover.to.name, note: item.handover.note });
         if (item.close) {
           // Signed off earlier today: back-date the steps so the audit trail reads like a real shift.
@@ -719,5 +760,5 @@ export function createService({ store, jira, clock = () => new Date().toISOStrin
     await Promise.all((await activities()).filter((r) => !r.signal).map(mirror));
   }
 
-  return { dismissSyncError, resyncStates, signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, removeLocks, confirmStop, handover, acceptHandover, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
+  return { dismissSyncError, resyncStates, signal, adminView, findUsers, saveSettings, saveRules, syncFailed, guardStart, board, redact, ingest, read, stateOf, getIssue, register, approve, signOn, applyLocks, verifyIsolation, removeLocks, suggestIsolation, confirmStop, handover, acceptHandover, nextSafeWindow, close, cancel, checkZone, monitor, flush, seedDemo, simulate, alerts, site, settings, activities };
 }

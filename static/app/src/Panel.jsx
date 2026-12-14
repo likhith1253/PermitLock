@@ -62,6 +62,59 @@ function Handover({ a, me, busy, act, now }) {
   );
 }
 
+// Lockout: each isolation point with its own lock, then a second person proves it dead.
+function Isolation({ a, me, busy, act, now, canLock, err }) {
+  const [rows, setRows] = useState(null);
+  const [hint, setHint] = useState('');
+  useEffect(() => { setRows(null); }, [a.locks]);
+  const iso = a.isolation;
+  if (a.locks === 'applied' && iso) {
+    const mine = iso.appliedBy === me && !isDemo();
+    return (
+      <div className={`banner ${iso.verifiedAt ? 'lock' : 'danger'}`} role="status">
+        <div className="banner-title">{iso.verifiedAt ? `Isolation verified by ${iso.verifiedByName}` : 'Isolation NOT verified: do not start work'}</div>
+        <ul className="points">{iso.points.map((p) => <li key={p.id}><span className="lock-no">{p.lockNo}</span> {p.label}</li>)}</ul>
+        <div className="small">Locks fitted by {iso.appliedByName} {when(iso.appliedAt, now)}{iso.verifiedAt ? `, proved dead ${when(iso.verifiedAt, now)}.` : '. A second person must try every point and test it dead.'} The isolation stays a hazard until the locks come off, whatever the permit window says.</div>
+        {!iso.verifiedAt && (mine
+          ? <div className="small"><strong>Someone else must verify this.</strong></div>
+          : <button className="primary big" disabled={busy} onClick={() => act('verifyIsolation')}>Tried and tested dead: verify{isDemo() ? ' as You' : ''}</button>)}
+      </div>
+    );
+  }
+  if (!canLock) return null;
+  if (!rows) {
+    return (
+      <div className="muted small">
+        <button className="primary big" disabled={busy} onClick={async () => {
+          const s = await call('suggestIsolation', { key: a.key }).catch(() => ({ points: [] }));
+          setHint(s.note || '');
+          setRows((s.points.length ? s.points : [{ label: '' }]).map((p) => ({ ...p, lockNo: '' })));
+        }}>Record isolation points</button>
+      </div>
+    );
+  }
+  const set = (i, k, v) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  return (
+    <div className="isolation card-inset">
+      <h4>Isolation points</h4>
+      {hint && <div className="small muted">{hint}</div>}
+      {rows.map((r, i) => (
+        <div className="point-row" key={i}>
+          <input aria-label={`Point ${i + 1}`} value={r.label} onChange={(e) => set(i, 'label', e.target.value)} placeholder="What is isolated, e.g. CB-7" />
+          <input aria-label={`Lock number for point ${i + 1}`} className="lock-input" value={r.lockNo} onChange={(e) => set(i, 'lockNo', e.target.value)} placeholder="Lock no." />
+          <button className="link" aria-label={`Remove point ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>✕</button>
+        </div>
+      ))}
+      <button className="link" onClick={() => setRows([...rows, { label: '', lockNo: '' }])}>+ Add point</button>
+      {err && <div className="error" role="alert">{err}</div>}
+      <div className="actions">
+        <button className="primary big" disabled={busy || !rows.length || rows.some((r) => !r.label.trim() || !r.lockNo.trim())} onClick={() => act('applyLocks', { points: rows })}>Locks fitted</button>
+        <button onClick={() => setRows(null)}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 export function ConflictCard({ c, now, ack, onAck }) {
   return (
     <div className={`conflict c-${c.severity}${c.pending ? ' pending' : ''}`}>
@@ -234,7 +287,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
   const canApprove = isPermit && (a.status === 'requested' || (a.status === 'suspended' && !stopPending));
   const inWindow = ms(a.start) <= ms(now) && ms(now) < ms(a.end);
   const canSignOn = isPermit && a.status === 'approved' && inWindow;
-  const canLock = isPermit && a.status === 'active' && !locked && PERSISTS.includes(a.hazard);
+  const canLock = isPermit && a.status === 'active' && !locked && PERSISTS.includes(a.hazard) && (a.signedOnBy === data.me || isDemo());
   const canClose = !locked && !stopPending && (isPermit ? ['approved', 'active', 'suspended'].includes(a.status) : a.status === 'scheduled');
   const canCancel = !locked && (isPermit ? a.status === 'requested' : a.status === 'scheduled');
   const lastSuspend = [...(a.audit || [])].reverse().find((x) => x.action === 'SUSPENDED');
@@ -266,13 +319,14 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
           <div className="small">The crew stays signed on under the current approval. PermitLock counts the job as live from {when(a.start, now)} to {when(a.end, now)} until the change{a.wanted ? ` (new window ${windowText(a.wanted, now)})` : ''} is approved.</div>
         </div>
       )}
-      {locked && (
+      {locked && !a.isolation && (
         <div className="banner lock">
           <div className="banner-title">Locks applied {when(a.locksAppliedAt, now)}</div>
           <div className="small">This isolation counts as a hazard until the locks are removed, whatever the permit window says.</div>
         </div>
       )}
-      {isPermit && a.status === 'active' && <Handover a={a} me={data.me} busy={busy} act={act} now={now} />}
+      <Isolation a={{ ...a, key: issueKey }} me={data.me} busy={busy} act={act} now={now} canLock={canLock} err={err} />
+      {isPermit && a.status === 'active' && !(locked && a.isolation && !a.isolation.verifiedAt) && <Handover a={a} me={data.me} busy={busy} act={act} now={now} />}
       {a.overrun && a.status === 'active' && <div className="banner warn">The permit window has passed and work is still signed on. Sign off or extend the permit.</div>}
       {a.causedSuspensionOf?.length > 0 && (
         <div className="banner warn">
@@ -319,8 +373,7 @@ export default function Panel({ issueKey, embedded, onChanged, onClose }) {
       <div className="actions">
         {canSignOn && <button className="primary big" disabled={busy || a.verdict === 'BLOCK'} onClick={() => act('signOn')}>Sign on (start work)</button>}
         {isPermit && a.status === 'approved' && !inWindow && <span className="muted small">Ready. Sign on opens {when(a.start, now)}.</span>}
-        {canLock && <button disabled={busy} onClick={() => act('applyLocks', { note: window.prompt('Lock or isolation points (e.g. CB-7, lock L-112)') || '' })}>Locks applied</button>}
-        {locked && <button disabled={busy} onClick={() => act('removeLocks', { note: window.prompt('Locks removed. Any notes?') || '' })}>Locks removed</button>}
+        {locked && (a.signedOnBy === data.me || isDemo()) && <button disabled={busy} onClick={() => act('removeLocks')}>All locks removed{isDemo() && a.signedOnByName ? ` (as ${a.signedOnByName.split(' (')[0]})` : ''}</button>}
         {canApprove && (
           <button className="primary" disabled={busy || a.verdict === 'BLOCK' || warns.some((w) => !ack[w.id])}
             title={a.verdict === 'BLOCK' ? 'Resolve blocking conflicts first' : ''}

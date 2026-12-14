@@ -36,7 +36,7 @@ export function demoBaseline(now, timeZone) {
       summary: 'Weld cable-tray support brackets, row C', requester: erlich, approver: jared, sop: 'hot-work', signOn: true,
       handover: { to: richard, note: 'Row C brackets 1-6 welded. Fire watch posted until 30 min after last cut. Extinguisher at C7.' } },
     { ref: 'loto', kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'DH1', equipmentId: 'PDU-A3', start: iso(hour - H), end: iso(hour + 4 * H),
-      summary: 'Isolate PDU-A3 for breaker replacement', requester: gilfoyle, approver: jared, signOn: true, locks: 'Breaker CB-7 locked off, lock L-112' },
+      summary: 'Isolate PDU-A3 for breaker replacement', requester: gilfoyle, approver: jared, signOn: true, locks: [{ equipmentId: 'PDU-A3', label: 'PDU A3: main incomer', lockNo: 'L-112' }, { equipmentId: 'BW-4', label: 'Busway BW-4: tap-off CB-7 to PDU A3', lockNo: 'L-113' }] },
     { ref: 'chiller', kind: 'permit', hazard: 'COOLING_SHUTDOWN', zoneId: 'CHL', equipmentId: 'CH-2', start: iso(day(2, 14)), end: iso(day(2, 18)),
       summary: 'Chiller CH-2 compressor overhaul', requester: bighead, approver: jared },
     { ref: 'height', kind: 'permit', hazard: 'WORK_AT_HEIGHT', zoneId: 'LOAD', start: iso(day(1, 7)), end: iso(day(1, 10)),

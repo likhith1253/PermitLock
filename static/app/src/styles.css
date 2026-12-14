@@ -207,3 +207,27 @@ body.embedded { background: transparent; }
 .map-scroll .zonemap { min-width: 760px; }
 .timeline-scroll { overflow-x: auto; }
 .timeline-scroll .timeline { min-width: 760px; }
+.points { margin: 6px 0; padding-left: 0; list-style: none; }
+.points li { margin: 4px 0; }
+.lock-no { display: inline-block; min-width: 52px; padding: 1px 6px; margin-right: 6px; border-radius: 3px; font-weight: 700; font-family: ui-monospace, monospace; background: var(--ds-background-warning-bold, #f5cd47); color: var(--ds-text-warning-inverse, #172b4d); text-align: center; }
+.point-row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.point-row input { flex: 1; min-width: 0; }
+.point-row .lock-input { flex: 0 0 90px; }
+/* Phones: grid cells may shrink so the map and timeline scroll inside their cards, not the page. */
+.grid > * { min-width: 0; }
+@media (max-width: 600px) {
+  button, .actions button, input, select, textarea { min-height: 44px; }
+  button.link { min-height: 32px; }
+  .actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+  .banner .big { width: 100%; }
+  .meta { grid-template-columns: 96px 1fr; }
+  .point-row { flex-wrap: wrap; }
+  .point-row input { flex: 1 1 100%; }
+  .point-row .lock-input { flex: 1 1 auto; }
+}
+@media (max-width: 600px) {
+  table.table, table.table tbody, table.table tr, table.table td { display: block; width: auto; }
+  table.table thead { display: none; }
+  table.table tr { padding: 8px 0; border-bottom: 1px solid var(--ds-border, #dfe1e6); }
+  table.table td { padding: 2px 0; border: 0; }
+}

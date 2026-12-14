@@ -21,7 +21,7 @@ Most permit processes check for simultaneous-operations (SIMOPS) conflicts once,
 - **Deterministic verdicts.** `CLEAR`, `WARN` or `BLOCK` come from a rule table (hazard pair × zone scope × time overlap), each rule citing a standard such as OSHA 29 CFR 1910.147, NFPA 51B or NFPA 70E. No AI decides whether work is safe.
 - **Isolations outlast suspension.** Suspending an active LOTO, impairment, cooling shutdown or confined-space permit stops the work, not the hazard. The locks are still on, so energising that room stays blocked until the permit is closed.
 - **Guard rails on approval.** Only administrators of the issue's Jira project can approve. Blocked permits cannot be approved. Warnings must each be acknowledged. Nobody approves their own permit. A permit whose procedure can't be read is not approved. Every transition goes into an append-only audit trail.
-- **Sign-on, locks and stop confirmation.** Approval makes a permit ready. Work starts only when the holder signs on inside the window, and Jira moves an issue back to To Do if someone starts it early. Isolation permits record when locks go on and come off. A pulled permit stays on the board as **Stop not confirmed** until the holder taps *Stopped and made safe*, and goes to the shift lead if nobody does.
+- **Sign-on, locks and stop confirmation.** Approval makes a permit ready. Work starts only when the holder signs on inside the window, and Jira moves an issue back to To Do if someone starts it early. Isolation permits list every isolation point with its own lock number, suggested from the site's supply routes. A second person must verify the isolation (tried and tested dead) before the permit can be handed over, and only the holder can take the locks off. A lock on other equipment, such as a busway in another room, blocks switching that equipment too. A pulled permit stays on the board as **Stop not confirmed** until the holder taps *Stopped and made safe*, and goes to the shift lead if nobody does.
 - **Shift handover.** The holder hands a signed-on permit to the next shift with a note. The named person accepts at the work face, and until then the outgoing holder stays responsible. The approver can't take it over.
 - **Equipment, not just rooms.** Work can name an asset: a PDU, a busway, a chiller, a pre-action valve. Power, cooling and fire-protection links mean switching on busway BW-4 pulls the isolation on PDU-A3 in another room.
 - **Building signals.** A fire panel or BMS can POST to a webtrigger guarded by a shared secret (`x-permitlock-secret`). An impaired zone or asset counts as a work order until the panel clears it.
@@ -35,7 +35,7 @@ Most permit processes check for simultaneous-operations (SIMOPS) conflicts once,
 | Where | What |
 |---|---|
 | **Jira → Apps → PermitLock** | Site board: what needs you first (unconfirmed stops, your permits, approvals), zone map coloured by risk with a 72-hour time slider, schedule by zone with conflict bands, live alerts, conflicts ahead, a planning check, and demo controls. |
-| **Issue panel** | Register an issue as a permit or work order, pick the Confluence procedure by title, approve, sign on, record locks, confirm a stop, sign off, and read the audit trail. |
+| **Issue panel** | Register an issue as a permit or work order, pick the Confluence procedure by title, approve, sign on, record and verify isolation points, confirm a stop, sign off, and read the audit trail. |
 | **Jira admin page** | Site timezone, escalation time, shift lead, the building-signal secret, and versioned rule severities. |
 | **Confluence macro** | *PermitLock site status* is a live shift-handover sheet: every live job with its holder, end time, locks, why it was pulled and any handover note, with stops nobody has confirmed flagged at the top. |
 | **JQL** | `issue.property[permitlock].state = SUSPENDED` and `issue in permitConflicts("KAN-8")`. |
@@ -86,13 +86,15 @@ Design notes and trade-offs are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md
 npm test
 ```
 
-49 tests cover the engine and the service end to end. They include sign-on and the start guard, equipment links, rule versions, building signals, the sign-off record, timezone conversion across DST, live revocation, alerts delivered exactly once across repeated monitor runs, a future suspension driven by a booking two days ahead, SOP drift, re-approval after a conflict clears, order-independence of the monitor, approval permissions, and the demo refusing to wipe real data.
+56 tests cover the engine and the service end to end. They include sign-on and the start guard, equipment links, rule versions, building signals, the sign-off record, timezone conversion across DST, live revocation, alerts delivered exactly once across repeated monitor runs, a future suspension driven by a booking two days ahead, SOP drift, re-approval after a conflict clears, order-independence of the monitor, approval permissions, and the demo refusing to wipe real data.
 
 ## Deploy
 
 See [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Limits
+
+- The board and panel are built for phone screens (375 px and up). Atlassian documents the Issue context module as shown in the Jira mobile apps, but I have not confirmed on a device that Forge renders it there.
 
 - Permits are edited from the PermitLock panel; changing a Jira field does not move them. Labelled work orders follow their labels and due date, but start when PermitLock first sees them, so they can't be booked days ahead. Editing an approved permit sends it back for approval.
 - The site model (zones, adjacency and equipment links) is built in. Jira Assets sync is future work.

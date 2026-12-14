@@ -11,6 +11,7 @@ function NeedsYou({ items, me, now, open }) {
   const inWindow = (i) => ms(i.start) <= ms(now) && ms(now) < ms(i.end);
   const groups = [
     ['Stop not confirmed', 'danger', items.filter((i) => i.status === 'suspended' && i.suspension?.stopConfirmed === false)],
+    ['Isolation to verify', 'danger', items.filter((i) => i.locks === 'applied' && i.isolation && !i.isolation.verifiedAt && i.isolation.appliedBy !== me)],
     ['Handover for you to accept', '', items.filter((i) => i.handoverTo && i.handoverTo === me)],
     ['Your permits: sign on now', '', items.filter((i) => i.requestedBy === me && i.status === 'approved' && inWindow(i))],
     ['Your permits: signed on', '', items.filter((i) => (i.signedOnBy || i.requestedBy) === me && i.status === 'active')],

@@ -9,6 +9,7 @@ const store = memoryStore();
 const jira = fakeJira({ project: 'OPS' });
 const svc = createService({ store, jira, clock });
 const you = { id: 'demo:you', name: 'You (Site manager)' };
+const holder = async (key) => { const r = await svc.read(key); return r?.signedOnBy ? { id: r.signedOnBy, name: r.signedOnByName } : you; };
 
 const handlers = {
   getBoard: (p) => svc.board(p?.at),
@@ -18,8 +19,11 @@ const handlers = {
   close: (p) => svc.close(p.key, you, p.note),
   cancel: (p) => svc.cancel(p.key, you, p.note),
   signOn: (p) => svc.signOn(p.key, you),
-  applyLocks: (p) => svc.applyLocks(p.key, you, p.note),
-  removeLocks: (p) => svc.removeLocks(p.key, you, p.note),
+  // The demo user stands in for the holder: only the holder fits or removes locks.
+  applyLocks: async (p) => svc.applyLocks(p.key, await holder(p.key), p.points),
+  verifyIsolation: (p) => svc.verifyIsolation(p.key, you, p.note),
+  suggestIsolation: (p) => svc.suggestIsolation(p.key, you),
+  removeLocks: async (p) => svc.removeLocks(p.key, await holder(p.key), p.note),
   // The demo plays the people on site: the current holder offers, the named person accepts.
   handover: async (p) => { const r = await svc.read(p.key); return svc.handover(p.key, { id: r.signedOnBy, name: r.signedOnByName }, p); },
   acceptHandover: async (p) => { const r = await svc.read(p.key); return svc.acceptHandover(p.key, { id: r.handoverTo, name: r.handoverToName }); },

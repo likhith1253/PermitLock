@@ -76,6 +76,7 @@ export function offerHandover(permit, ctx) {
   if (ctx.by !== permit.signedOnBy) throw new LifecycleError('NOT_HOLDER', `Only the current holder (${permit.signedOnByName}) can hand this permit over.`);
   if (!ctx.to || ctx.to === ctx.by) throw new LifecycleError('INVALID', 'Pick who takes over.');
   if (ctx.to === permit.approvedBy) throw new LifecycleError('SELF_APPROVAL', 'The person who approved this permit cannot hold it.');
+  if (permit.locks === 'applied' && permit.isolation && !permit.isolation.verifiedAt) throw new LifecycleError('UNVERIFIED', 'Get the isolation verified before handing over. Nobody should inherit locks no one has proved.');
   const note = String(ctx.note || '').trim();
   if (!note) throw new LifecycleError('INVALID', 'Add a handover note: what is done, what is live, what to watch.');
   return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'HANDOVER_OFFERED', note: `To ${ctx.toName || ctx.to}: ${note.slice(0, 500)}` },
@@ -93,12 +94,38 @@ export function acceptHandover(permit, ctx) {
 export function applyLocks(permit, ctx) {
   if (permit.status !== 'active') throw new LifecycleError('BAD_STATE', 'Sign on before applying locks or isolations.');
   if (permit.locks === 'applied') throw new LifecycleError('BAD_STATE', 'Locks are already recorded as applied.');
-  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'LOCKS_APPLIED', note: ctx.note || '' }, { locks: 'applied', locksAppliedAt: ctx.now });
+  if (ctx.by !== permit.signedOnBy) throw new LifecycleError('NOT_HOLDER', `Only the holder (${permit.signedOnByName}) applies the locks.`);
+  const points = (ctx.points || []).map((p, i) => ({
+    id: String(i + 1), label: String(p.label || '').trim().slice(0, 120), equipmentId: p.equipmentId || null, lockNo: String(p.lockNo || '').trim().slice(0, 30),
+  }));
+  if (!points.length) throw new LifecycleError('INVALID', 'List at least one isolation point.');
+  const bad = points.find((p) => !p.label || !p.lockNo);
+  if (bad) throw new LifecycleError('INVALID', `Isolation point ${bad.id} needs a description and a lock number.`);
+  const nos = points.map((p) => p.lockNo.toUpperCase());
+  const dup = nos.find((n, i) => nos.indexOf(n) !== i);
+  if (dup) throw new LifecycleError('INVALID', `Lock ${dup} is listed twice. Every point needs its own lock.`);
+  const list = points.map((p) => `${p.label} (lock ${p.lockNo})`).join('; ');
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'LOCKS_APPLIED', note: list.slice(0, 500) }, {
+    locks: 'applied', locksAppliedAt: ctx.now,
+    isolation: { points, appliedBy: ctx.by, appliedByName: ctx.byName || ctx.by, appliedAt: ctx.now, verifiedBy: null, verifiedByName: null, verifiedAt: null },
+  });
+}
+
+/** A second person proves the isolation: tried, tested dead, zero energy. */
+export function verifyIsolation(permit, ctx) {
+  if (permit.locks !== 'applied' || !permit.isolation) throw new LifecycleError('BAD_STATE', 'No isolation is recorded on this permit.');
+  if (permit.isolation.verifiedAt) throw new LifecycleError('BAD_STATE', `Already verified by ${permit.isolation.verifiedByName}.`);
+  if (ctx.by === permit.isolation.appliedBy) throw new LifecycleError('SELF_VERIFY', 'A second person must verify the isolation, not the one who fitted the locks.');
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'ISOLATION_VERIFIED', note: ctx.note || 'Tried and tested dead at every point' },
+    { isolation: { ...permit.isolation, verifiedBy: ctx.by, verifiedByName: ctx.byName || ctx.by, verifiedAt: ctx.now } });
 }
 
 export function removeLocks(permit, ctx) {
   if (permit.locks !== 'applied') throw new LifecycleError('BAD_STATE', 'No locks are recorded on this permit.');
-  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'LOCKS_REMOVED', note: ctx.note || '' }, { locks: 'removed', locksRemovedAt: ctx.now });
+  if (permit.signedOnBy && ctx.by !== permit.signedOnBy) throw new LifecycleError('NOT_HOLDER', `Only the holder (${permit.signedOnByName}) removes the locks.`);
+  const nos = (permit.isolation?.points || []).map((p) => p.lockNo).join(', ');
+  return withAudit(permit, { at: ctx.now, by: ctx.byName || ctx.by, action: 'LOCKS_REMOVED', note: [nos && `Locks ${nos} removed`, ctx.note].filter(Boolean).join('. ') },
+    { locks: 'removed', locksRemovedAt: ctx.now });
 }
 
 /** After a STOP WORK, the holder confirms the area is stopped and made safe. */

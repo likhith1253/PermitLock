@@ -40,6 +40,11 @@ export function downstream(site, from, edge) {
 }
 
 const nodeOf = (act) => act.equipmentId || act.zoneId;
+// Equipment held by applied isolation points counts as part of the job.
+const pointsOf = (act) => (act.locks === 'applied' ? (act.isolation?.points || []).map((p) => p.equipmentId).filter(Boolean) : []);
+const nodesOf = (act) => [act.equipmentId, act.zoneId, ...pointsOf(act)].filter(Boolean);
+const zonesOf = (act, site) => [act.zoneId, ...pointsOf(act).map((id) => site.equipment?.find((e) => e.id === id)?.zoneId)].filter(Boolean);
+const RANK = { same: 0, adjacent: 1, site: 2 };
 
 export function zoneRelation(site, z1, z2) {
   if (z1 === z2) return 'same';
@@ -74,7 +79,8 @@ export function evaluate(target, others, site, now, { rules = RULES, soft = [] }
   // soft: records counted only for planning (e.g. requested permits when suggesting a window).
   for (const other of [...others, ...soft]) {
     if (other.key === target.key || !(isLiveHazard(other) || soft.includes(other)) || !overlaps(target, other, now)) continue;
-    const zoneRel = zoneRelation(site, target.zoneId, other.zoneId);
+    const zoneRel = zonesOf(target, site).flatMap((a) => zonesOf(other, site).map((b) => zoneRelation(site, a, b)))
+      .sort((x, y) => RANK[x] - RANK[y])[0];
     for (const rule of rulesFor(target.hazard, other.hazard, rules)) {
       let relation = zoneRel;
       let upstreamKey = null;
@@ -83,7 +89,8 @@ export function evaluate(target, others, site, now, { rules = RULES, soft = [] }
         const pairs = rule.a === rule.b ? [[target, other], [other, target]] : rule.a === target.hazard ? [[target, other]] : [[other, target]];
         const hit = pairs.find(([up, down]) => {
           const reach = downstream(site, nodeOf(up), rule.edge);
-          return reach.has(down.equipmentId) || reach.has(down.zoneId);
+          reach.add(nodeOf(up)); // switching the very thing that is locked off
+          return nodesOf(down).some((n) => reach.has(n));
         });
         if (!hit) continue;
         upstreamKey = hit[0].key;

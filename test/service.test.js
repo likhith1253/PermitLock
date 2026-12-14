@@ -169,7 +169,7 @@ test('LOCKS: a lock inside its window does not reach days ahead; past its window
   await t.svc.register(key, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'DH1', equipmentId: 'PDU-A3', start: t.at(-0.5), end: t.at(4) }, ravi);
   await t.svc.approve(key, priya);
   await t.svc.signOn(key, ravi);
-  await t.svc.applyLocks(key, ravi, 'LOTO on PDU-A3');
+  await t.svc.applyLocks(key, ravi, [{ label: 'PDU-A3 incomer', lockNo: 'L-1' }]);
   // A generator test two days out does not touch a 4-hour isolation.
   const g = await t.svc.checkZone({ zoneId: 'GEN', hazard: 'GENERATOR_TEST', start: t.at(48), end: t.at(50) }, priya);
   assert.equal(g.conflicts.filter((c) => c.otherKey === key).length, 0);
@@ -323,7 +323,7 @@ test('a suspended LOTO that was in place still blocks energising the room', asyn
   await t.svc.register(loto, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(-1), end: t.at(2) }, ravi);
   await t.svc.approve(loto, priya);
   await t.svc.signOn(loto, ravi);
-  await t.svc.applyLocks(loto, ravi, 'CB-7 locked');
+  await t.svc.applyLocks(loto, ravi, [{ label: 'CB-7', lockNo: 'L-2' }]);
   // Something else suspends the isolation permit while the locks are on.
   const cause = await t.jira.createIssue({ summary: 'Generator run' });
   await t.svc.register(cause, { kind: 'workorder', hazard: 'ENERGISATION', zoneId: 'ERA', start: t.at(0), end: t.at(1) }, fire);
@@ -576,7 +576,7 @@ test('SAFE WINDOW: a suggestion after a locked isolation says it assumes the loc
   await t.svc.register(lo, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId: 'ERA', start: t.at(-0.5), end: t.at(2) }, ravi);
   await t.svc.approve(lo, priya);
   await t.svc.signOn(lo, ravi);
-  await t.svc.applyLocks(lo, ravi, 'locks on');
+  await t.svc.applyLocks(lo, ravi, [{ label: 'CB-7', lockNo: 'L-3' }]);
   const r = await t.svc.nextSafeWindow({ hazard: 'ENERGISATION', zoneId: 'ERA', start: t.at(0), end: t.at(1) }, priya);
   assert.equal(r.start, t.at(2));
   assert.deepEqual(r.assumes, [lo]);
@@ -591,4 +591,57 @@ test('EXPIRY: a request nobody approved drops out once its window has passed', a
   const a = (await t.svc.getIssue(key, priya)).activity;
   assert.equal(a.status, 'expired');
   assert.equal(a.audit.at(-1).note, 'Window ended before approval');
+});
+
+async function activeLoto(t, equipmentId = 'PDU-A3', zoneId = 'DH1') {
+  const key = await t.jira.createIssue({ summary: `isolate ${equipmentId}` });
+  await t.svc.register(key, { kind: 'permit', hazard: 'ELECTRICAL_LOTO', zoneId, equipmentId, start: t.at(-0.5), end: t.at(4) }, ravi);
+  await t.svc.approve(key, priya);
+  await t.svc.signOn(key, ravi);
+  return key;
+}
+
+test('ISOLATION: every point needs a lock, no lock twice, and not someone else\'s lock', async () => {
+  const t = setup();
+  const key = await activeLoto(t);
+  await assert.rejects(t.svc.applyLocks(key, ravi, []), { code: 'INVALID' });
+  await assert.rejects(t.svc.applyLocks(key, ravi, [{ label: 'CB-7', lockNo: '' }]), { code: 'INVALID' });
+  await assert.rejects(t.svc.applyLocks(key, ravi, [{ label: 'a', lockNo: 'L-1' }, { label: 'b', lockNo: 'l-1' }]), { code: 'INVALID' });
+  await assert.rejects(t.svc.applyLocks(key, priya, [{ label: 'a', lockNo: 'L-1' }]), { code: 'NOT_HOLDER' });
+  await t.svc.applyLocks(key, ravi, [{ label: 'a', lockNo: 'L-1' }]);
+  assert.match(t.jira.issues.get(key).comments.at(-1), /Not yet verified/);
+  const other = await activeLoto(t, 'PDU-B1', 'DH2');
+  await assert.rejects(t.svc.applyLocks(other, ravi, [{ label: 'x', lockNo: 'L-1' }]), /already fitted on/);
+});
+
+test('ISOLATION: a second person verifies; no handover and no lock removal by others', async () => {
+  const t = setup();
+  const key = await activeLoto(t);
+  await t.svc.applyLocks(key, ravi, [{ label: 'a', lockNo: 'L-1' }]);
+  await assert.rejects(t.svc.handover(key, ravi, { to: fire.id, toName: fire.name, note: 'n' }), { code: 'UNVERIFIED' });
+  await assert.rejects(t.svc.verifyIsolation(key, ravi), { code: 'SELF_VERIFY' });
+  assert.equal((await t.svc.verifyIsolation(key, priya)).activity.isolation.verifiedByName, 'Priya');
+  await t.svc.handover(key, ravi, { to: fire.id, toName: fire.name, note: 'n' });
+  await assert.rejects(t.svc.removeLocks(key, priya), { code: 'NOT_HOLDER' });
+  const off = await t.svc.removeLocks(key, ravi);
+  assert.match(off.activity.audit.at(-1).note, /L-1 removed/);
+});
+
+test('ISOLATION: a point on other equipment blocks switching that equipment', async () => {
+  const t = setup();
+  // LOTO on PDU-B1 (fed from UPS-1), with an extra lock on busway BW-4 in another room.
+  const key = await activeLoto(t, 'PDU-B1', 'DH2');
+  const bw = { zoneId: 'ERA', equipmentId: 'BW-4', hazard: 'ENERGISATION', start: t.at(1), end: t.at(2) };
+  assert.equal((await t.svc.checkZone(bw, priya)).conflicts.filter((c) => c.otherKey === key).length, 0);
+  await t.svc.applyLocks(key, ravi, [{ label: 'PDU-B1 incomer', equipmentId: 'PDU-B1', lockNo: 'L-1' }, { label: 'BW-4 tap-off', equipmentId: 'BW-4', lockNo: 'L-2' }]);
+  assert.equal((await t.svc.checkZone(bw, priya)).verdict, 'BLOCK');
+});
+
+test('ISOLATION: suggestions follow the supply back and warn what else goes dead', async () => {
+  const t = setup();
+  const key = await activeLoto(t, 'PDU-B1', 'DH2');
+  const s = await t.svc.suggestIsolation(key, priya);
+  assert.deepEqual(s.points.map((p) => p.equipmentId), ['PDU-B1', 'UPS-1']);
+  assert.match(s.note, /Standby generator 1 → Main switchboard → UPS module 1 → PDU B1/);
+  assert.match(s.note, /would also cut .*Busway BW-4/);
 });
