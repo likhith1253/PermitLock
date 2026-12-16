@@ -1,6 +1,0 @@
-{
-  "version": "0.0.1",
-  "configurations": [
-    { "name": "permitlock-demo", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "static/app", "run", "demo"], "port": 5178 }
-  ]
-}

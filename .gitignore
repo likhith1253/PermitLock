@@ -4,3 +4,4 @@ static/app/dist/
 .env
 *.log
 static/app/demo-dist/
+.claude/
